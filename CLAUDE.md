@@ -44,6 +44,7 @@ data/
                 ├── waveform_100ms.bin
                 ├── waveform_1s.bin
                 ├── thumbs_1s.jpg
+                ├── thumbs_1s.json
                 ├── thumbs_5f.jpg
                 ├── thumbs_5f.json
                 └── motion.json
@@ -54,8 +55,8 @@ data/
 ## Data model
 
 - **Incident** — `id`, `name`, `case_number`, `created_at`, `investigator`, `notes`
-- **Video** — `id`, `incident_id`, `original_path`, `original_filename`, `original_hash` (sha256), `fps`, `duration_seconds`, `frame_count`, `width`, `height`, `codec`, `audio_codec`, `created_at`
-- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `started_at`, `finished_at`
+- **Video** — `id`, `incident_id`, `original_path`, `original_filename`, `original_hash` (sha256), `fps`, `r_frame_rate`, `avg_frame_rate`, `duration_seconds`, `frame_count`, `width`, `height`, `codec`, `audio_codec`, `created_at`. `fps` is canonical (CFR-coerced); `r_frame_rate` and `avg_frame_rate` are stored verbatim from ffprobe so VFR sources can be recognised after the fact.
+- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `attempts`, `worker_id`, `claimed_at`, `started_at`, `finished_at`, `created_at`. Claims are atomic via `UPDATE ... RETURNING`; the worker's startup reconciler resets stale `processing` rows so a crashed worker can't leak hung jobs.
 - **Marker** — `id`, `video_id`, `kind` (`point` | `segment`), `start_frame`, `start_seconds`, `end_frame` (null for points), `end_seconds` (null for points), `label`, `description`, `category`, `color`, `created_at`, `created_by`
 - **SyncGroup** — `id`, `incident_id`, `name` — for the multi-video synchronized timeline
 - **SyncMember** — `id`, `sync_group_id`, `video_id`, `offset_frames` — per-video offset relative to group t=0
@@ -102,12 +103,27 @@ React + TypeScript + Vite. The timeline component is the heart of the app.
 
 ### Timeline rendering
 
-- **WebGL via PixiJS**, not DOM, not 2D canvas. Required for smooth zoom across multiple stacked lanes.
-- **Virtualize aggressively.** Render only what's in the viewport at the current zoom level.
-- **Decouple playhead from React.** Playhead position lives in a Zustand store (or a ref) and is read directly by the renderer each frame. React re-renders only when markers, selection, zoom, or video change — never on playhead movement.
-- **Multi-resolution data.** Pick the right waveform/thumbnail resolution for the current zoom; swap when crossing thresholds.
+The current renderer is **hand-rolled 2D canvas**, two stacked layers in
+`frontend/src/timeline/Timeline.tsx`:
 
-If the WebGL timeline is being introduced for the first time, build a 2D canvas version first to validate interactions, then port. Don't try to land both interaction design and WebGL in one pass.
+- *static layer* — ruler + thumbs + waveform + motion + markers; redraws only
+  on viewport / asset / marker / size change.
+- *overlay layer* — playhead; redraws every animation frame from the Zustand
+  store directly, so React never re-renders to move the playhead.
+
+WebGL/PixiJS is **the planned upgrade path**, not the current state — see
+[Outstanding work](#outstanding-work). The principles below remain load-bearing
+either way:
+
+- **Decouple playhead from React.** Playhead position lives in a Zustand store
+  read directly by the renderer each frame. React re-renders only when
+  markers, selection, zoom, or video change — never on playhead movement.
+- **Virtualize aggressively.** Render only what's in the viewport at the
+  current zoom level.
+- **Multi-resolution data.** `pickThumbsTier` / `pickWaveformTier` in
+  `Timeline.tsx` swap between `1s ↔ 5f` thumbs and `1s ↔ 100ms ↔ 10ms`
+  waveforms based on `framesPerPixel`. The adjacent finer tier is always
+  preloaded so swap is flicker-free.
 
 ### Player
 
@@ -137,16 +153,20 @@ If the WebGL timeline is being introduced for the first time, build a 2D canvas 
 
 ### API shape
 
-REST, resource-oriented:
+REST, resource-oriented. All endpoints under `/api/`.
 
 - `GET/POST /incidents`, `GET/PATCH/DELETE /incidents/{id}`
-- `GET/POST /incidents/{id}/videos`, `GET/PATCH/DELETE /videos/{id}`
-- `GET /videos/{id}/jobs` — processing status
+- `GET/POST /incidents/{id}/videos`, `GET /incidents/{id}/test-videos`, `POST /incidents/{id}/videos/from-path` (dev-only path-ingest, gated by `DEV_INGEST_FROM_PATH`)
+- `GET/DELETE /videos/{id}`, `GET /videos/{id}/jobs`
 - `GET/POST /videos/{id}/markers`, `PATCH/DELETE /markers/{id}`
-- `GET/POST /incidents/{id}/sync-groups`, etc.
-- `GET /incidents/{id}/export.xml` — Premiere XML
+- `GET/POST/PATCH/DELETE /incidents/{id}/sync-groups` and `/sync-groups/{id}`; member CRUD at `/sync-groups/{id}/members` and `/sync-members/{id}`
+- `GET /incidents/{id}/export.xml` — Premiere XML download
 
-Status updates use Server-Sent Events at `GET /videos/{id}/jobs/stream` so the frontend doesn't poll.
+Status updates use Server-Sent Events at `GET /videos/{id}/jobs/stream` so the frontend doesn't poll. The handler polls the DB at 250 ms while at least one client is connected; heartbeats every 15 s.
+
+A **diagnostic API** lives under `/api/_diag/*` (gated by `ENABLE_DIAGNOSTICS`, default on). Endpoints worth knowing about: `health/full`, `config`, `jobs` (filterable + log tail per job), `jobs/{id}/requeue` (mutating; resets `failed`/`processing` jobs to `pending`), `videos/{id}/files` (expected vs. actual derived assets on disk), `sse/recent`, `incidents/{id}/export-preview` (XML without download). Treat these as load-bearing for debugging the running stack — they exist precisely so we don't write ad-hoc scripts.
+
+Structured JSON logs go to stdout (filterable with `jq`) and to `data/logs/{backend,worker}.log`. Per-job ffmpeg stderr is captured to `data/logs/jobs/<job_id>.log` and surfaced via `GET /api/_diag/jobs/{id}`.
 
 ## Premiere XML export
 
@@ -157,7 +177,9 @@ Adobe Premiere accepts the legacy Final Cut Pro 7 XML format. Build a generator 
 - Sync groups → a `<sequence>` with stacked video tracks, offsets applied per clipitem
 - Use the original's framerate in the rate element, not the proxy's (they should match anyway, but be explicit)
 
-The export references **original** file paths. The investigator opens the XML in Premiere with the originals available; proxies are an internal implementation detail.
+The export references **original** file paths. The investigator opens the XML in Premiere on the host with the originals available; proxies are an internal implementation detail.
+
+`<pathurl>` must reflect the **host** filesystem path, not the container's `/data/...` mount. The `HOST_DATA_ROOT` env var is the host's absolute path of the data directory; the export rewrites container paths through it. If a future contributor sees `pathurl` starting with `/data/` they've forgotten to set `HOST_DATA_ROOT`.
 
 ## Testing
 
@@ -169,17 +191,38 @@ Test fixtures live in `tests/fixtures/`. The user will provide a set of test vid
 
 ## Phase plan
 
-The project builds in phases. Don't skip ahead.
+Phases 1–5 from the original roadmap are implemented. The one explicit
+deferral is the WebGL port from phase 3c — see [Outstanding work](#outstanding-work)
+below.
 
-- **Phase 1**: Docker scaffold, four containers, incident CRUD, incident list and detail pages, no video features yet.
-- **Phase 2**: Ingest pipeline. Upload, hash, probe, all derived assets, worker, job status SSE, basic ingest UI.
-- **Phase 3a**: Player + 2D canvas timeline + thumbnail strip + waveform + frame-stepping. No markers yet.
-- **Phase 3b**: Markers (point and segment), side panel, keyboard shortcuts.
-- **Phase 3c**: Motion track, multi-resolution thumbnails/waveforms, port timeline to WebGL.
-- **Phase 4**: Multi-video sync timeline.
-- **Phase 5**: Premiere XML export.
+- ✅ **Phase 1**: Docker scaffold (four containers), incident CRUD, list + detail UI.
+- ✅ **Phase 2**: Ingest pipeline — upload + dev path-ingest, hash, probe, all derived assets, worker with bounded concurrency, job-status SSE.
+- ✅ **Phase 3a**: Player (HTML5 `<video>` + `requestVideoFrameCallback`), 2D-canvas timeline (ruler / thumbs / waveform / playhead), J/K/L transport.
+- ✅ **Phase 3b**: Point and segment markers, side panel, edit panel, keyboard shortcuts.
+- ✅ **Phase 3c (partial)**: Motion lane, multi-resolution thumb / waveform tier swap. **WebGL port deferred.**
+- ✅ **Phase 4**: Multi-video sync mechanics — `SyncGroup` / `SyncMember`, per-lane `offset_frames`, shared playhead. (User-side validation deferred until purpose-built sync test data exists.)
+- ✅ **Phase 5**: Premiere XML export — typed-dataclass FCP7 generator, golden-file test, host-path rewrite via `HOST_DATA_ROOT` so Premiere finds the originals.
 
-Each phase ends with the app running end-to-end and the user verifying. Don't combine phases.
+## Outstanding work
+
+- **WebGL/PixiJS port of the timeline** (originally phase 3c). The current
+  renderer is hand-rolled 2D canvas across two stacked layers (a static
+  layer for ruler + thumbs + waveform + motion + markers, an overlay layer
+  that redraws the playhead at 60 Hz). It's adequate for the fixtures we have
+  but will get jittery on long timelines once markers + multiple lanes pile up.
+  Notes for the port:
+  - Re-use the lane heights and tier-swap logic from `frontend/src/timeline/Timeline.tsx`; only the draw paths change.
+  - Keep the ref-based playhead store; never put the playhead in React state or TanStack Query.
+  - Build behind a feature flag and ship A/B against the existing 2D canvas before deleting the old code.
+  - The Vitest suite for `waveform.ts` and `frames.ts` is renderer-agnostic; both must continue to pass.
+
+Other deferred items called out in the plan but not blocking the MVP:
+
+- Modal `?` shortcut overlay (status-strip hint ships in its place).
+- Retry-from-UI for failed jobs (`POST /api/_diag/jobs/{id}/requeue` ships).
+- Marker-category admin UI (palette is the hardcoded 8-slot set in `frontend/src/lib/types.ts`).
+- Worker-side HTTP for the `/api/_diag/processes` and `/api/_diag/videos/{id}/probe` diag endpoints — backend can't see the worker's process list or run ffprobe (CLAUDE.md hard rule), so these would need a small worker HTTP helper. Skipped in MVP.
+- Smooth reverse playback at fractional speeds; `J` currently steps backward one frame at a time.
 
 ## Working style
 
@@ -193,11 +236,18 @@ Each phase ends with the app running end-to-end and the user verifying. Don't co
 ## Common commands
 
 ```
-docker compose up --build         # start everything
-docker compose logs -f worker     # watch ingest
+docker compose up --build              # start everything
+docker compose logs -f worker          # watch ingest
 docker compose exec backend alembic upgrade head
 docker compose exec backend pytest
 docker compose exec frontend npm run test
+
+make diag-health                       # /api/_diag/health/full | jq
+make diag-jobs                         # 20 most recent jobs
+make logs-worker                       # JSON logs, pipe through jq
 ```
 
-Test videos go in a host directory bind-mounted to `/test-videos` inside the worker. Set `TEST_VIDEOS_DIR` in `.env`.
+`.env` is required (copy from `.env.example`). Two paths to set:
+
+- `TEST_VIDEOS_DIR` — host directory holding the investigator's source videos; bind-mounted to `/test-videos` in the worker.
+- `HOST_DATA_ROOT` — absolute host path of `./data`; required for Premiere XML to find originals from the host (see [Premiere XML export](#premiere-xml-export)).
