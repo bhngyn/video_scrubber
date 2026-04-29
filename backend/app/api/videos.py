@@ -218,7 +218,7 @@ async def delete_video(
 ) -> None:
     import shutil
 
-    from sasha_common.storage import derived_dir
+    from sasha_common.storage import derived_dir, proxy_dir, proxy_path
 
     video = await session.get(Video, video_id)
     if video is None:
@@ -237,12 +237,29 @@ async def delete_video(
             original_path.unlink()
         except OSError as exc:
             log.warning("original_cleanup_failed", path=str(original_path), error=str(exc))
+    # When PROXY_DATA_ROOT is set, the proxy lives outside derived/, so the
+    # rmtree below won't reach it. Remove it explicitly first; idempotent in
+    # the default case where the path is inside derived/.
+    proxy_file = proxy_path(incident_id, video_id)
+    if proxy_file.exists():
+        try:
+            proxy_file.unlink()
+        except OSError as exc:
+            log.warning("proxy_cleanup_failed", path=str(proxy_file), error=str(exc))
     derived = derived_dir(incident_id, video_id)
     if derived.exists():
         try:
             shutil.rmtree(derived)
         except OSError as exc:
             log.warning("derived_cleanup_failed", path=str(derived), error=str(exc))
+    # Tidy the now-empty proxy directory on the external drive (no-op when
+    # proxy_dir == derived_dir, since the rmtree above already cleaned it).
+    proxy_parent = proxy_dir(incident_id, video_id)
+    if proxy_parent != derived and proxy_parent.exists():
+        try:
+            proxy_parent.rmdir()
+        except OSError:
+            pass
 
     log.info("video_deleted", video_id=video_id)
 

@@ -1,0 +1,211 @@
+"""Internal API for the host-side proxy worker.
+
+Why this exists: ``scripts/proxy_worker_host.py`` runs natively on macOS so
+it can use ``h264_videotoolbox``, which is unreachable from inside the
+Docker Desktop Linux VM. The earlier design had it open ``incidents.db``
+directly via ``sqlite3``. That works on Linux but on macOS+Docker Desktop,
+SQLite's ``fcntl`` locks and the WAL ``-shm`` mmap don't propagate across
+the virtiofs boundary — two writers (container worker + host worker) can
+both think they hold the write lock and corrupt the B-tree. We saw exactly
+that ("database disk image is malformed" / "Tree N page M cell K: Rowid
+out of order") in 2026-04-28.
+
+This API moves all DB writes back inside the container. The host worker
+talks HTTP to the backend; the backend is the sole writer per process
+boundary, so SQLite's WAL keeps its invariants.
+
+Trust boundary: nginx binds ``127.0.0.1:666`` so only local processes can
+reach this API. No auth — same posture as ``/api/_diag/*``.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Response, status
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sasha_common.config import Settings, get_settings
+from sasha_common.db.models import JobKind, JobStatus, ProcessingJob, Video
+from sasha_common.db.session import async_session
+from sasha_common.log import get_logger
+
+from app.schemas.host_proxy import (
+    ClaimRequest,
+    ClaimResponse,
+    FailedRequest,
+    ProgressRequest,
+    ReconcileStaleRequest,
+    ReconcileStaleResponse,
+)
+
+
+router = APIRouter(prefix="/_internal/host-proxy", tags=["host-proxy"])
+log = get_logger("backend.host_proxy")
+
+
+# Atomic claim. Mirrors ``worker/app/runner.py::_CLAIM_PROXY_SQL`` exactly —
+# same WHERE filter, same ORDER BY (earliest video first, then kind
+# priority, then job id). The two queries MUST stay in lockstep or batch
+# fairness breaks when the host worker is running. The container's analysis
+# pool keeps using its own copy in runner.py.
+_CLAIM_PROXY_SQL = text(
+    """
+    UPDATE processing_jobs
+       SET status = 'processing',
+           worker_id = :worker_id,
+           claimed_at = :now,
+           started_at = :now
+     WHERE id = (
+        SELECT pj.id
+          FROM processing_jobs pj
+          JOIN videos v ON v.id = pj.video_id
+         WHERE pj.status = 'pending' AND pj.kind = 'proxy'
+         ORDER BY v.created_at ASC, pj.id ASC
+         LIMIT 1
+     )
+    RETURNING id
+    """
+)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _ensure_enabled(settings: Settings = Depends(get_settings)) -> Settings:
+    # Reuses the diagnostics gate. The host worker is a developer-tool
+    # affordance; if diagnostics are off we want this off too.
+    if not settings.enable_diagnostics:
+        raise HTTPException(status_code=404, detail="Host-proxy API disabled")
+    return settings
+
+
+@router.post("/reconcile-stale", response_model=ReconcileStaleResponse)
+async def reconcile_stale(
+    body: ReconcileStaleRequest,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> ReconcileStaleResponse:
+    """Reset proxy jobs left in ``processing`` by a previous host-worker run.
+
+    Scoped to ``worker_id LIKE '<prefix>%'`` so we never touch a claim a
+    container worker is currently holding.
+    """
+    res = await session.execute(
+        text(
+            """
+            UPDATE processing_jobs
+               SET status='pending',
+                   error=COALESCE(error, '') || char(10) || 'reconciled stale host-proxy claim',
+                   worker_id=NULL,
+                   claimed_at=NULL,
+                   started_at=NULL,
+                   finished_at=NULL,
+                   progress=0
+             WHERE status='processing' AND kind='proxy'
+               AND worker_id LIKE :prefix
+            """
+        ),
+        {"prefix": f"{body.worker_id_prefix}%"},
+    )
+    await session.commit()
+    return ReconcileStaleResponse(reset=res.rowcount or 0)
+
+
+@router.post("/claim", response_model=None)
+async def claim(
+    body: ClaimRequest,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> ClaimResponse | Response:
+    res = await session.execute(
+        _CLAIM_PROXY_SQL, {"worker_id": body.worker_id, "now": _utcnow()}
+    )
+    row = res.first()
+    if row is None:
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    job_id = int(row[0])
+
+    job = await session.get(ProcessingJob, job_id)
+    if job is None:
+        # Race we should never hit (we just claimed it). Treat as no-op.
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    video = await session.get(Video, job.video_id)
+    if video is None:
+        # Video deleted between enqueue and claim. Mark the orphan failed
+        # so we don't keep handing it out.
+        job.status = JobStatus.failed
+        job.error = "video row missing"
+        job.finished_at = _utcnow()
+        await session.commit()
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    await session.commit()
+    return ClaimResponse(
+        job_id=job.id,
+        video_id=video.id,
+        incident_id=video.incident_id,
+        original_path=video.original_path,
+        duration_seconds=float(video.duration_seconds or 0.0),
+    )
+
+
+async def _load_proxy_job(
+    session: AsyncSession, job_id: int
+) -> ProcessingJob:
+    job = await session.get(ProcessingJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.kind != JobKind.proxy:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Job {job_id} is kind={job.kind.value}, not proxy",
+        )
+    return job
+
+
+@router.post("/jobs/{job_id}/progress", status_code=status.HTTP_204_NO_CONTENT)
+async def update_progress(
+    job_id: int,
+    body: ProgressRequest,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> Response:
+    job = await _load_proxy_job(session, job_id)
+    job.progress = body.progress
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/jobs/{job_id}/ready", status_code=status.HTTP_204_NO_CONTENT)
+async def mark_ready(
+    job_id: int,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> Response:
+    job = await _load_proxy_job(session, job_id)
+    job.status = JobStatus.ready
+    job.progress = 100
+    job.error = None
+    job.finished_at = _utcnow()
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/jobs/{job_id}/failed", status_code=status.HTTP_204_NO_CONTENT)
+async def mark_failed(
+    job_id: int,
+    body: FailedRequest,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> Response:
+    job = await _load_proxy_job(session, job_id)
+    job.status = JobStatus.failed
+    job.error = body.error[:4000] if body.error else None
+    job.finished_at = _utcnow()
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)

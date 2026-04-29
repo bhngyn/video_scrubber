@@ -39,7 +39,10 @@ async def main() -> None:
     log.info(
         "worker_started",
         max_concurrency=settings.resolved_concurrency(),
+        proxy_concurrency=settings.resolved_proxy_concurrency(),
+        proxy_x264_preset=settings.proxy_x264_preset,
         data_root=str(settings.data_root),
+        proxy_data_root=str(settings.proxy_data_root_resolved),
     )
 
     stop = asyncio.Event()

@@ -44,7 +44,11 @@ def get_engine() -> AsyncEngine:
         # worker open this DB; WAL is what makes that safe.
         cursor.execute("PRAGMA journal_mode=WAL;")
         cursor.execute("PRAGMA synchronous=NORMAL;")
-        cursor.execute("PRAGMA busy_timeout=5000;")
+        # 30s busy timeout matches connect_args["timeout"] above. Bulk
+        # registrations + worker job updates + host-proxy HTTP claims/marks
+        # can stack up; 5s isn't enough headroom and surfaces as
+        # "database is locked" 500s in the UI.
+        cursor.execute("PRAGMA busy_timeout=30000;")
         cursor.execute("PRAGMA foreign_keys=ON;")
         cursor.close()
 

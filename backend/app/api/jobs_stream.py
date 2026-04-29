@@ -4,6 +4,14 @@ The worker writes to the DB; the backend polls every ``POLL_MS`` ms while at
 least one client is connected to a given stream. Snapshot diffs are emitted as
 ``data:`` events; no event when nothing changed; heartbeat every ``HEARTBEAT_S``
 seconds so proxies don't drop the connection.
+
+Two stream variants:
+
+- ``/videos/{video_id}/jobs/stream`` — single-video stream, used by the video
+  review page where the user is focused on one clip.
+- ``/incidents/{incident_id}/jobs/stream`` — multi-video stream covering every
+  video in the incident. Used by the incident detail page so we don't open one
+  EventSource per video and hit the browser's per-origin connection cap (~6).
 """
 from __future__ import annotations
 
@@ -17,7 +25,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from sasha_common.db.models import ProcessingJob, Video
+from sasha_common.db.models import Incident, ProcessingJob, Video
 from sasha_common.db.session import session_factory
 from sasha_common.log import get_logger
 
@@ -101,5 +109,89 @@ async def stream_jobs(video_id: str, request: Request) -> EventSourceResponse:
                 await asyncio.sleep(POLL_MS / 1000)
         finally:
             log.info("sse_stream_close", video_id=video_id)
+
+    return EventSourceResponse(event_gen())
+
+
+async def _incident_snapshot(
+    session: AsyncSession, incident_id: str
+) -> dict[str, list[dict[str, Any]]]:
+    """All jobs for every video in the incident, grouped by ``video_id``.
+
+    Includes videos with zero jobs so the client can clear stale state if the
+    last job for a deleted/failed video disappears.
+    """
+    video_rows = await session.execute(
+        select(Video.id).where(Video.incident_id == incident_id)
+    )
+    video_ids = [vid for (vid,) in video_rows.all()]
+    grouped: dict[str, list[dict[str, Any]]] = {vid: [] for vid in video_ids}
+
+    if not video_ids:
+        return grouped
+
+    job_rows = await session.execute(
+        select(ProcessingJob)
+        .where(ProcessingJob.video_id.in_(video_ids))
+        .order_by(ProcessingJob.video_id.asc(), ProcessingJob.id.asc())
+    )
+    for job in job_rows.scalars().all():
+        grouped.setdefault(job.video_id, []).append(_job_to_dict(job))
+    return grouped
+
+
+@router.get("/incidents/{incident_id}/jobs/stream")
+async def stream_incident_jobs(
+    incident_id: str, request: Request
+) -> EventSourceResponse:
+    sf = session_factory()
+    async with sf() as session:
+        if (await session.get(Incident, incident_id)) is None:
+            raise HTTPException(status_code=404, detail="Incident not found")
+
+    async def event_gen() -> AsyncIterator[dict[str, str]]:
+        # First tick emits the full set; subsequent ticks emit only videos
+        # whose digest changed. Videos that disappear (deleted) get a final
+        # empty-list emit so the client cache can drop them.
+        last_digests: dict[str, str] = {}
+        last_heartbeat = asyncio.get_event_loop().time()
+        first_tick = True
+        log.info("sse_incident_stream_open", incident_id=incident_id)
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                async with sf() as session:
+                    grouped = await _incident_snapshot(session, incident_id)
+
+                changed: dict[str, list[dict[str, Any]]] = {}
+                seen: set[str] = set()
+                for video_id, jobs in grouped.items():
+                    seen.add(video_id)
+                    d = _digest(jobs)
+                    if first_tick or last_digests.get(video_id) != d:
+                        changed[video_id] = jobs
+                        last_digests[video_id] = d
+                # Videos that vanished since the last tick — emit an empty
+                # list so the client clears them.
+                for gone in [vid for vid in last_digests if vid not in seen]:
+                    changed[gone] = []
+                    del last_digests[gone]
+
+                if changed:
+                    payload = {"videos": changed}
+                    record_sse(f"incident:{incident_id}", "snapshot", payload)
+                    yield {"event": "snapshot", "data": json.dumps(payload)}
+                    last_heartbeat = asyncio.get_event_loop().time()
+                else:
+                    now = asyncio.get_event_loop().time()
+                    if now - last_heartbeat >= HEARTBEAT_S:
+                        yield {"event": "heartbeat", "data": "{}"}
+                        last_heartbeat = now
+
+                first_tick = False
+                await asyncio.sleep(POLL_MS / 1000)
+        finally:
+            log.info("sse_incident_stream_close", incident_id=incident_id)
 
     return EventSourceResponse(event_gen())

@@ -1,26 +1,67 @@
 /**
- * Hand-rolled 2D-canvas timeline. Two layers:
+ * WebGL/PixiJS timeline.
  *
- *   ``<canvas data-layer="static">``   ruler + thumbs + waveform — repaints
- *                                      only on viewport / asset / size change.
- *   ``<canvas data-layer="overlay">``  playhead + hover line — repaints every
- *                                      animation frame from the Zustand store
- *                                      directly, so React never re-renders to
- *                                      move the playhead.
+ * Architecture (per CLAUDE.md):
  *
- * Sizes are tracked via ResizeObserver. devicePixelRatio is handled by setting
- * canvas pixel-buffer size = CSS size × DPR and pre-scaling the context.
+ * - Single PixiJS ``Application`` with two child Containers:
+ *   - ``staticLayer`` — retained scene; rebuilt on viewport / marker /
+ *     selection / size / asset / tier change.
+ *   - ``overlayLayer`` — single ``Graphics`` for the playhead. Pixi's ticker
+ *     callback reads the playhead + viewport stores directly each frame and
+ *     updates ``.x`` / ``.visible``. No React re-render.
+ * - DPR via ``autoDensity: true`` + ``resolution: devicePixelRatio``.
+ * - Wait for the first non-zero ResizeObserver callback before constructing
+ *   the app (Safari throws on 0×0 contexts).
+ * - ``visibilitychange`` toggles ``app.ticker.stop()`` / ``start()`` so an
+ *   idle tab doesn't burn battery.
+ * - Marker colors are converted from hex strings to numeric tints via
+ *   ``hexToNum`` (Pixi v8 dropped string-tint support).
+ * - HTML overlay div carries ruler tick labels — dodges the BitmapFont
+ *   rebuild jank on tier changes.
+ *
+ * The status strip (duration / frame count / fps / shortcut hint) lives at
+ * the bottom of this component, NOT in a separate host wrapper.
  */
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { useMotion, useThumbs, useWaveform, type MotionData } from "./assets";
+import { useEffect, useLayoutEffect, useRef, type CSSProperties } from "react";
+import {
+  Application,
+  Container,
+  Graphics,
+  Sprite,
+  Texture,
+  Rectangle,
+} from "pixi.js";
+
+import {
+  useMotion,
+  type ThumbsResource,
+  type MotionData,
+} from "./assets";
 import {
   frameToPx,
-  pxToFrame,
   useViewport,
   usePlayhead,
 } from "@/store/playhead";
 import { useMarkerSelection } from "@/store/markers";
 import type { MarkerRead } from "@/lib/types";
+import type { WaveformData } from "@/util/waveform";
+
+import {
+  LANE_RULER_H,
+  LANE_THUMBS_H,
+  LANE_WAVE_H,
+  LANE_MOTION_H,
+  LANE_MARKERS_H,
+  LANE_OFFSETS,
+  LANE_GUTTER_W,
+  TOTAL_H,
+} from "./shared/lanes";
+import { useTiers } from "./shared/useTiers";
+import { useTimelineInput } from "./shared/useTimelineInput";
+import { pickNiceInterval, formatTickLabel } from "./shared/ruler";
+import { hexToNum } from "./shared/colors";
+import type { ThumbsTier } from "./shared/tiers";
+import { useSpikes, type Spike, type SpikeResult } from "./spikes";
 
 export interface TimelineProps {
   incidentId: string;
@@ -31,339 +72,635 @@ export interface TimelineProps {
   markers: MarkerRead[];
 }
 
-const LANE_RULER_H = 24;
-const LANE_THUMBS_H = 60;
-const LANE_WAVE_H = 48;
-const LANE_MOTION_H = 24;
-const LANE_MARKERS_H = 32;
-const TOTAL_H = LANE_RULER_H + LANE_THUMBS_H + LANE_WAVE_H + LANE_MOTION_H + LANE_MARKERS_H;
-
-/** Multi-resolution tier picker. Anchored to ``framesPerPixel``: */
-function pickThumbsTier(fpp: number, _fps: number): "1s" | "5f" {
-  // 1s thumb spans `fps` frames. We want at most one thumb per pixel-wide tile.
-  // If fpp < 5 (i.e. zoomed in a lot), prefer 5f so we don't repeat tiles.
-  if (fpp < 5) return "5f";
-  return "1s";
-}
-function pickWaveformTier(fpp: number, fps: number): "1s" | "100ms" | "10ms" {
-  // 1s @ fps frames. 100ms @ fps/10. 10ms @ fps/100.
-  if (fpp <= fps / 10) return "10ms";  // very zoomed in
-  if (fpp <= fps) return "100ms";       // medium zoom
-  return "1s";                            // wide
-}
+const BG_COLOR = 0x0f0f12;
+const RULER_BG = 0x141417;
+const LANE_BG = 0x0a0a0c;
+const MARKERS_BG = 0x101013;
+const SEPARATOR = 0x1c1c21;
+const PLAYHEAD = 0x4cc9f0;
+const RULER_TICK_MAJOR = 0x2a2a31;
+const RULER_TICK_MINOR = 0x1c1c21;
+const WAVE_FILL = 0x4cc9f0;
+const WAVE_SPIKE = 0xffb224;
+const PENDING_BAND = 0xffb224;
+// Slate-blue at low intensity reads as "data" rather than "scaffolding"
+// against the near-black lane background; high intensity stays amber.
+const MOTION_LO = 0x4a6478;
+const MOTION_HI = 0xffb224;
+const CENTERLINE = 0x2a2a31;
 
 export function Timeline(props: TimelineProps) {
   const { incidentId, videoId, fps, frameCount, duration, markers } = props;
 
   const rootRef = useRef<HTMLDivElement>(null);
-  const staticCanvasRef = useRef<HTMLCanvasElement>(null);
-  const overlayCanvasRef = useRef<HTMLCanvasElement>(null);
+  const labelLayerRef = useRef<HTMLDivElement>(null);
+  const appRef = useRef<Application | null>(null);
 
-  const sizeRef = useRef({ width: 0, dpr: 1 });
+  // Sub-containers, populated once the app is constructed.
+  const staticLayerRef = useRef<Container | null>(null);
+  const overlayLayerRef = useRef<Container | null>(null);
+  const playheadGfxRef = useRef<Graphics | null>(null);
 
-  // Active resolution tiers. React state so render swaps when zoom crosses
-  // a threshold; we always preload the adjacent finer tier in the background.
-  const [thumbsTier, setThumbsTier] = useState<"1s" | "5f">("1s");
-  const [waveformTier, setWaveformTier] = useState<"1s" | "100ms" | "10ms">("1s");
+  // Per-lane sub-containers — keep references so we can clear/rebuild each
+  // independently rather than wiping the whole staticLayer.
+  const bgLayerRef = useRef<Graphics | null>(null);
+  const rulerGfxRef = useRef<Graphics | null>(null);
+  const thumbsLayerRef = useRef<Container | null>(null);
+  const waveGfxRef = useRef<Graphics | null>(null);
+  const motionGfxRef = useRef<Graphics | null>(null);
+  const markersLayerRef = useRef<Container | null>(null);
 
-  const thumbs = useThumbs(incidentId, videoId, thumbsTier, true);
-  const thumbs5f = useThumbs(incidentId, videoId, "5f", thumbsTier === "1s"); // preload finer
-  const waveform = useWaveform(incidentId, videoId, waveformTier, true);
-  const wave100 = useWaveform(incidentId, videoId, "100ms", waveformTier === "1s");
-  const wave10 = useWaveform(incidentId, videoId, "10ms", waveformTier === "100ms");
+  // Texture cache per thumbs tier; keyed by tier so swap is flicker-free.
+  // We also remember which HTMLImageElement each texture wraps: when the
+  // underlying query refetches (asset regenerated, video swapped without a
+  // remount, etc.) the new ResolvedImage is a different instance and the
+  // cached Texture is stale — both leaking GPU memory and freezing the lane
+  // on the prior frame data. ``ensureThumbsTexture`` re-creates on mismatch.
+  const thumbsTexturesRef = useRef<
+    Partial<Record<ThumbsTier, { tex: Texture; image: HTMLImageElement } | null>>
+  >({});
+
+  // Sprite pool — sized to ceil(width / tile_w) + 2.
+  const thumbSpritePoolRef = useRef<Sprite[]>([]);
+
+  // Live state refs read inside the input hook.
+  const widthRef = useRef(0);
+  const heightRef = useRef(TOTAL_H);
+  const frameCountRef = useRef<number | null>(frameCount);
+  const markersRef = useRef<MarkerRead[]>(markers);
+  frameCountRef.current = frameCount;
+  markersRef.current = markers;
+
+  const { thumbsTier, waveformTier: _waveformTier, thumbs, waveform } = useTiers(
+    incidentId,
+    videoId,
+    fps,
+  );
   const motion = useMotion(incidentId, videoId, true);
+  const spikeResult = useSpikes(incidentId, videoId);
+  const spikeResultRef = useRef<SpikeResult | null>(spikeResult);
+  spikeResultRef.current = spikeResult;
 
-  // Subscribe to viewport and pick tiers when the zoom changes.
-  useEffect(() => {
-    const choose = () => {
-      const vp = useViewport.getState();
-      setThumbsTier(pickThumbsTier(vp.framesPerPixel, fps));
-      setWaveformTier(pickWaveformTier(vp.framesPerPixel, fps));
-    };
-    choose();
-    const unsub = useViewport.subscribe(choose);
-    return () => unsub();
-  }, [fps]);
+  const { onMouseDown, onWheel } = useTimelineInput({
+    rootRef,
+    markersRef,
+    frameCountRef,
+    widthRef,
+  });
 
-  // Touch the preloaders so TS doesn't drop them; their queries fire as side-effects.
-  void thumbs5f;
-  void wave100;
-  void wave10;
-
-  // Initial fit-to-viewport once we know the frame count and width.
+  // ---- Initial fit ----
   useEffect(() => {
     if (!frameCount) return;
-    const w = sizeRef.current.width;
-    if (w > 0) useViewport.getState().fit(w, frameCount);
+    if (widthRef.current > 0) {
+      useViewport.getState().fit(widthRef.current, frameCount);
+    }
   }, [frameCount]);
 
-  // ---- Resize handling ----
+  // ---- App construction (deferred until first non-zero size) ----
   useLayoutEffect(() => {
     const root = rootRef.current;
     if (!root) return;
-    const ro = new ResizeObserver(() => {
-      const rect = root.getBoundingClientRect();
-      const dpr = window.devicePixelRatio || 1;
-      sizeRef.current = { width: Math.floor(rect.width), dpr };
-      const setCanvas = (c: HTMLCanvasElement | null) => {
-        if (!c) return;
-        c.width = Math.floor(rect.width * dpr);
-        c.height = Math.floor(TOTAL_H * dpr);
-        c.style.width = `${Math.floor(rect.width)}px`;
-        c.style.height = `${TOTAL_H}px`;
-      };
-      setCanvas(staticCanvasRef.current);
-      setCanvas(overlayCanvasRef.current);
-      // Re-fit on resize if we have a frame count.
-      if (frameCount) useViewport.getState().fit(sizeRef.current.width, frameCount);
-      drawStatic();
-    });
-    ro.observe(root);
-    return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [frameCount]);
 
-  // ---- Static layer: ruler + thumbs + waveform ----
-  function drawStatic() {
-    const c = staticCanvasRef.current;
-    const w = sizeRef.current.width;
-    const dpr = sizeRef.current.dpr;
-    if (!c || w === 0) return;
-    const ctx = c.getContext("2d");
-    if (!ctx) return;
+    let cancelled = false;
+    let app: Application | null = null;
+    let resizeObserver: ResizeObserver | null = null;
 
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, TOTAL_H);
-
-    const vp = useViewport.getState();
-
-    // Background.
-    ctx.fillStyle = "#0f0f12";
-    ctx.fillRect(0, 0, w, TOTAL_H);
-
-    // ---- Ruler ----
-    const rulerY = 0;
-    ctx.fillStyle = "#141417";
-    ctx.fillRect(0, rulerY, w, LANE_RULER_H);
-    drawRuler(ctx, w, rulerY, vp.startFrame, vp.framesPerPixel, fps);
-
-    // ---- Thumbs ----
-    const thumbsY = LANE_RULER_H;
-    ctx.fillStyle = "#0a0a0c";
-    ctx.fillRect(0, thumbsY, w, LANE_THUMBS_H);
-    if (thumbs.data) {
-      drawThumbs(
-        ctx,
-        w,
-        thumbsY,
-        LANE_THUMBS_H,
-        vp.startFrame,
-        vp.framesPerPixel,
-        fps,
-        thumbs.data
-      );
-    }
-
-    // ---- Waveform ----
-    const waveY = LANE_RULER_H + LANE_THUMBS_H;
-    ctx.fillStyle = "#0a0a0c";
-    ctx.fillRect(0, waveY, w, LANE_WAVE_H);
-    if (waveform.data) {
-      drawWaveform(
-        ctx,
-        w,
-        waveY,
-        LANE_WAVE_H,
-        vp.startFrame,
-        vp.framesPerPixel,
-        fps,
-        waveform.data
-      );
-    }
-
-    // ---- Motion ----
-    const motionY = LANE_RULER_H + LANE_THUMBS_H + LANE_WAVE_H;
-    ctx.fillStyle = "#0a0a0c";
-    ctx.fillRect(0, motionY, w, LANE_MOTION_H);
-    if (motion.data) {
-      drawMotion(
-        ctx,
-        w,
-        motionY,
-        LANE_MOTION_H,
-        vp.startFrame,
-        vp.framesPerPixel,
-        fps,
-        motion.data
-      );
-    }
-
-    // ---- Markers ----
-    const markersY = LANE_RULER_H + LANE_THUMBS_H + LANE_WAVE_H + LANE_MOTION_H;
-    ctx.fillStyle = "#101013";
-    ctx.fillRect(0, markersY, w, LANE_MARKERS_H);
-    drawMarkers(
-      ctx,
-      w,
-      markersY,
-      LANE_MARKERS_H,
-      vp.startFrame,
-      vp.framesPerPixel,
-      markers,
-      useMarkerSelection.getState().selectedId
-    );
-
-    // Lane separators.
-    ctx.strokeStyle = "#1c1c21";
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(0, LANE_RULER_H + 0.5);
-    ctx.lineTo(w, LANE_RULER_H + 0.5);
-    ctx.moveTo(0, LANE_RULER_H + LANE_THUMBS_H + 0.5);
-    ctx.lineTo(w, LANE_RULER_H + LANE_THUMBS_H + 0.5);
-    ctx.moveTo(0, motionY + 0.5);
-    ctx.lineTo(w, motionY + 0.5);
-    ctx.moveTo(0, markersY + 0.5);
-    ctx.lineTo(w, markersY + 0.5);
-    ctx.stroke();
-  }
-
-  // Repaint static layer when viewport/data/markers/size changes.
-  useEffect(() => {
-    drawStatic();
-    const unsubViewport = useViewport.subscribe(() => drawStatic());
-    const unsubSelection = useMarkerSelection.subscribe(() => drawStatic());
-    return () => {
-      unsubViewport();
-      unsubSelection();
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thumbs.data, waveform.data, motion.data, fps, frameCount, markers]);
-
-  // ---- Overlay layer: playhead, ticking at 60Hz ----
-  useEffect(() => {
-    let raf = 0;
-    const draw = () => {
-      const c = overlayCanvasRef.current;
-      const w = sizeRef.current.width;
-      const dpr = sizeRef.current.dpr;
-      if (c && w) {
-        const ctx = c.getContext("2d");
-        if (ctx) {
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          ctx.clearRect(0, 0, w, TOTAL_H);
-          const vp = useViewport.getState();
-          const ph = usePlayhead.getState();
-          const x = frameToPx(ph.frame, vp);
-          if (x >= -1 && x <= w + 1) {
-            ctx.strokeStyle = "#4cc9f0";
-            ctx.lineWidth = 1;
-            ctx.beginPath();
-            ctx.moveTo(Math.round(x) + 0.5, 0);
-            ctx.lineTo(Math.round(x) + 0.5, TOTAL_H);
-            ctx.stroke();
-            // Top handle bulb.
-            ctx.fillStyle = "#4cc9f0";
-            ctx.beginPath();
-            ctx.arc(x, 4, 3, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-      }
-      raf = requestAnimationFrame(draw);
-    };
-    raf = requestAnimationFrame(draw);
-    return () => cancelAnimationFrame(raf);
-  }, []);
-
-  // ---- Mouse handlers: scrub on click + drag, scroll-wheel zoom ----
-  function localX(ev: React.MouseEvent | MouseEvent): number {
-    const rect = rootRef.current?.getBoundingClientRect();
-    if (!rect) return 0;
-    return Math.max(0, Math.min(rect.width, ev.clientX - rect.left));
-  }
-
-  function onMouseDown(e: React.MouseEvent) {
-    if (e.button !== 0) return;
-    e.preventDefault();
-    const x = localX(e);
-    const y = e.nativeEvent.offsetY;
-    const markersY = LANE_RULER_H + LANE_THUMBS_H + LANE_WAVE_H;
-
-    // Hit-test the markers lane first.
-    if (y >= markersY && y <= markersY + LANE_MARKERS_H) {
-      const vp = useViewport.getState();
-      const hit = pickMarkerAt(x, markers, vp);
-      if (hit) {
-        useMarkerSelection.getState().setSelected(hit.id);
-        usePlayhead.getState().setFrame(hit.start_frame);
+    const construct = async (initialWidth: number) => {
+      if (cancelled) return;
+      app = new Application();
+      await app.init({
+        width: initialWidth,
+        height: TOTAL_H,
+        backgroundColor: BG_COLOR,
+        antialias: false,
+        autoDensity: true,
+        resolution: window.devicePixelRatio || 1,
+        preference: "webgl",
+      });
+      if (cancelled) {
+        app.destroy(true, { children: true, texture: true });
         return;
       }
-      // Empty area in the markers lane: also deselect.
-      useMarkerSelection.getState().setSelected(null);
+
+      // Append the canvas (Pixi v8 names it `app.canvas`).
+      root.appendChild(app.canvas);
+      app.canvas.style.display = "block";
+      app.canvas.style.width = "100%";
+      app.canvas.style.height = `${TOTAL_H}px`;
+
+      // Build container hierarchy.
+      const staticLayer = new Container();
+      const overlayLayer = new Container();
+      app.stage.addChild(staticLayer);
+      app.stage.addChild(overlayLayer);
+
+      const bg = new Graphics();
+      const ruler = new Graphics();
+      const thumbsLayer = new Container();
+      const wave = new Graphics();
+      const motionGfx = new Graphics();
+      const markersLayer = new Container();
+      staticLayer.addChild(bg, ruler, thumbsLayer, wave, motionGfx, markersLayer);
+
+      const playhead = new Graphics();
+      overlayLayer.addChild(playhead);
+      drawPlayheadShape(playhead);
+
+      appRef.current = app;
+      staticLayerRef.current = staticLayer;
+      overlayLayerRef.current = overlayLayer;
+      bgLayerRef.current = bg;
+      rulerGfxRef.current = ruler;
+      thumbsLayerRef.current = thumbsLayer;
+      waveGfxRef.current = wave;
+      motionGfxRef.current = motionGfx;
+      markersLayerRef.current = markersLayer;
+      playheadGfxRef.current = playhead;
+
+      // Hook the ticker for the playhead. Also: while the user has pressed
+      // ``I`` but not yet ``O``, the pending-in band tracks the live playhead
+      // — repaint markers each tick, but only for the duration of the
+      // pending state.
+      app.ticker.add(() => {
+        const ph = usePlayhead.getState();
+        const vp = useViewport.getState();
+        const x = frameToPx(ph.frame, vp);
+        const w = widthRef.current;
+        if (x >= -1 && x <= w + 1) {
+          playhead.x = Math.round(x);
+          playhead.visible = true;
+        } else {
+          playhead.visible = false;
+        }
+        if (useMarkerSelection.getState().pendingInFrame != null) {
+          paintMarkers();
+        }
+      });
+
+      // First paint.
+      paintAll();
+    };
+
+    // Visibility — pause ticker when hidden.
+    const onVisibility = () => {
+      const a = appRef.current;
+      if (!a) return;
+      if (document.hidden) a.ticker.stop();
+      else a.ticker.start();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+
+    // ResizeObserver: defer construction until first non-zero size, then
+    // forward subsequent resizes to the app.
+    resizeObserver = new ResizeObserver(() => {
+      const rect = root.getBoundingClientRect();
+      const w = Math.floor(rect.width);
+      if (w <= 0) return;
+      widthRef.current = w;
+      heightRef.current = TOTAL_H;
+
+      if (!appRef.current) {
+        construct(w);
+        return;
+      }
+      appRef.current.renderer.resize(w, TOTAL_H);
+      // Re-fit viewport on resize if frameCount known.
+      if (frameCountRef.current) {
+        useViewport.getState().fit(w, frameCountRef.current);
+      }
+      paintAll();
+    });
+    resizeObserver.observe(root);
+
+    return () => {
+      cancelled = true;
+      resizeObserver?.disconnect();
+      document.removeEventListener("visibilitychange", onVisibility);
+      const a = appRef.current;
+      if (a) {
+        // Destroy textures + children. Sprites in the pool reference shared
+        // tier textures; destroying the app cleans the scene graph but we
+        // also need to destroy the cached BaseTextures explicitly.
+        for (const entry of Object.values(thumbsTexturesRef.current)) {
+          if (entry) entry.tex.destroy(true);
+        }
+        thumbsTexturesRef.current = {};
+        thumbSpritePoolRef.current = [];
+        a.destroy(true, { children: true, texture: true });
+      }
+      appRef.current = null;
+      staticLayerRef.current = null;
+      overlayLayerRef.current = null;
+      bgLayerRef.current = null;
+      rulerGfxRef.current = null;
+      thumbsLayerRef.current = null;
+      waveGfxRef.current = null;
+      motionGfxRef.current = null;
+      markersLayerRef.current = null;
+      playheadGfxRef.current = null;
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  // ---- Repaint orchestration ----
+  function paintAll() {
+    paintBackground();
+    paintRuler();
+    paintThumbs();
+    paintWaveform();
+    paintMotion();
+    paintMarkers();
+  }
+
+  // Lane backgrounds + separator lines.
+  function paintBackground() {
+    const bg = bgLayerRef.current;
+    const w = widthRef.current;
+    if (!bg || w <= 0) return;
+    bg.clear();
+    bg.rect(0, LANE_OFFSETS.ruler, w, LANE_RULER_H).fill(RULER_BG);
+    bg.rect(0, LANE_OFFSETS.thumbs, w, LANE_THUMBS_H).fill(LANE_BG);
+    bg.rect(0, LANE_OFFSETS.wave, w, LANE_WAVE_H).fill(LANE_BG);
+    bg.rect(0, LANE_OFFSETS.motion, w, LANE_MOTION_H).fill(LANE_BG);
+    bg.rect(0, LANE_OFFSETS.markers, w, LANE_MARKERS_H).fill(MARKERS_BG);
+
+    // Separators (1 px lines).
+    const seps = [
+      LANE_OFFSETS.thumbs,
+      LANE_OFFSETS.wave,
+      LANE_OFFSETS.motion,
+      LANE_OFFSETS.markers,
+    ];
+    for (const y of seps) {
+      bg.rect(0, y, w, 1).fill(SEPARATOR);
+    }
+  }
+
+  function paintRuler() {
+    const gfx = rulerGfxRef.current;
+    const labelLayer = labelLayerRef.current;
+    const w = widthRef.current;
+    if (!gfx || !labelLayer || w <= 0) return;
+    gfx.clear();
+    // Clear pooled label nodes.
+    while (labelLayer.firstChild) labelLayer.removeChild(labelLayer.firstChild);
+
+    const vp = useViewport.getState();
+    if (fps <= 0 || vp.framesPerPixel <= 0) return;
+
+    const targetMajorPx = 140;
+    const targetMajorSeconds = (targetMajorPx * vp.framesPerPixel) / fps;
+    const majorSec = pickNiceInterval(targetMajorSeconds);
+
+    const startSec = vp.startFrame / fps;
+    const endSec = (vp.startFrame + w * vp.framesPerPixel) / fps;
+    const firstTick = Math.floor(startSec / majorSec) * majorSec;
+
+    for (let t = firstTick; t <= endSec + majorSec; t += majorSec) {
+      const f = t * fps;
+      const x = (f - vp.startFrame) / vp.framesPerPixel;
+      if (x < -50 || x > w + 50) continue;
+      gfx.rect(Math.round(x), 0, 1, LANE_RULER_H).fill(RULER_TICK_MAJOR);
+
+      // HTML label.
+      const span = document.createElement("span");
+      span.textContent = formatTickLabel(t, majorSec);
+      span.style.position = "absolute";
+      span.style.left = `${Math.round(x) + 4}px`;
+      span.style.top = "2px";
+      span.style.fontFamily = "JetBrains Mono, ui-monospace, monospace";
+      span.style.fontSize = "11px";
+      span.style.color = "#9b9ba6";
+      span.style.pointerEvents = "none";
+      span.style.whiteSpace = "nowrap";
+      labelLayer.appendChild(span);
     }
 
-    // Otherwise scrub the playhead.
-    const setScrubbing = usePlayhead.getState().setScrubbing;
-    setScrubbing(true);
-    seekToPx(x);
-    const move = (mv: MouseEvent) => seekToPx(localX(mv));
-    const up = () => {
-      setScrubbing(false);
-      window.removeEventListener("mousemove", move);
-      window.removeEventListener("mouseup", up);
-    };
-    window.addEventListener("mousemove", move);
-    window.addEventListener("mouseup", up);
+    // Minor ticks (5 per major).
+    const minorSec = majorSec / 5;
+    const firstMinor = Math.floor(startSec / minorSec) * minorSec;
+    for (let t = firstMinor; t <= endSec + minorSec; t += minorSec) {
+      const f = t * fps;
+      const x = (f - vp.startFrame) / vp.framesPerPixel;
+      if (x < -10 || x > w + 10) continue;
+      gfx.rect(Math.round(x), LANE_RULER_H - 6, 1, 6).fill(RULER_TICK_MINOR);
+    }
   }
 
-  function seekToPx(px: number) {
+  function paintThumbs() {
+    const layer = thumbsLayerRef.current;
+    const w = widthRef.current;
+    if (!layer || w <= 0) return;
+
+    const data = thumbs.data as ThumbsResource | undefined;
+    if (!data) {
+      layer.removeChildren();
+      // Destroy pooled textures referencing the prior atlas.
+      for (const sprite of thumbSpritePoolRef.current) {
+        sprite.texture?.destroy(false);
+      }
+      thumbSpritePoolRef.current = [];
+      return;
+    }
+
+    // Ensure a base Texture exists for this tier (one per atlas image).
+    const tierTex = ensureThumbsTexture(thumbsTier, data);
+    if (!tierTex) return;
+
+    const tileW = data.manifest.tile_w;
+    const tileH = data.manifest.tile_h;
+    const drawH = LANE_THUMBS_H;
+    const needed = Math.ceil(w / tileW) + 2;
+
+    // Resize sprite pool.
+    const pool = thumbSpritePoolRef.current;
+    while (pool.length < needed) {
+      const s = new Sprite();
+      s.y = LANE_OFFSETS.thumbs;
+      s.height = drawH;
+      pool.push(s);
+      layer.addChild(s);
+    }
+    while (pool.length > needed) {
+      const s = pool.pop();
+      if (s) {
+        layer.removeChild(s);
+        // The sprite's texture is a per-sprite frame view; destroy it but
+        // keep the underlying source alive (other sprites still reference it).
+        s.texture?.destroy(false);
+        s.destroy({ texture: false });
+      }
+    }
+
     const vp = useViewport.getState();
-    const f = pxToFrame(px, vp);
-    usePlayhead.getState().setFrame(f);
+    let i = 0;
+    for (let x = 0; x < w; x += tileW) {
+      const frameAtX = vp.startFrame + x * vp.framesPerPixel;
+      const idx = data.tileIndexForFrame(frameAtX, fps);
+      const col = idx % data.manifest.cols;
+      const row = Math.floor(idx / data.manifest.cols);
+      const sprite = pool[i++];
+      if (!sprite) break;
+      // In Pixi v8, Texture.frame is read-only after construction. Build a
+      // fresh Texture wrapper around the shared TextureSource each time the
+      // tile index changes. The wrapper is cheap (Rectangle + source ref);
+      // the GPU upload happens only once per atlas.
+      sprite.texture?.destroy(false);
+      sprite.texture = new Texture({
+        source: tierTex.source,
+        frame: new Rectangle(col * tileW, row * tileH, tileW, tileH),
+      });
+      sprite.x = x;
+      sprite.y = LANE_OFFSETS.thumbs;
+      sprite.width = tileW;
+      sprite.height = drawH;
+      sprite.visible = true;
+    }
+    for (; i < pool.length; i++) pool[i].visible = false;
   }
 
-  function onWheel(e: React.WheelEvent) {
-    if (!frameCount) return;
-    e.preventDefault();
+  function ensureThumbsTexture(tier: ThumbsTier, data: ThumbsResource): Texture | null {
+    const cached = thumbsTexturesRef.current[tier];
+    if (cached && cached.image === data.image) return cached.tex;
+    if (cached) cached.tex.destroy(true);
+    try {
+      const tex = Texture.from(data.image);
+      thumbsTexturesRef.current[tier] = { tex, image: data.image };
+      return tex;
+    } catch (err) {
+      thumbsTexturesRef.current[tier] = null;
+      // eslint-disable-next-line no-console
+      console.error("[timeline] thumbs texture create failed", { tier, err });
+      return null;
+    }
+  }
+
+  function paintWaveform() {
+    const gfx = waveGfxRef.current;
+    const w = widthRef.current;
+    if (!gfx || w <= 0) return;
+    gfx.clear();
+    const wf = waveform.data as WaveformData | undefined;
+    if (!wf) return;
+
     const vp = useViewport.getState();
-    const w = sizeRef.current.width;
-    if (e.ctrlKey || e.metaKey || Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
-      // Zoom toward cursor frame.
-      const anchorPx = localX(e.nativeEvent);
-      const anchorFrame = pxToFrame(anchorPx, vp);
-      const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
-      useViewport
-        .getState()
-        .zoomToward(anchorFrame, factor, w, frameCount);
-    } else {
-      // Horizontal pan.
-      const deltaFrames = e.deltaX * vp.framesPerPixel;
-      useViewport.getState().setViewport({
-        startFrame: Math.max(0, Math.floor(vp.startFrame + deltaFrames)),
+    const y = LANE_OFFSETS.wave;
+    const height = LANE_WAVE_H;
+    const midY = y + height / 2;
+    const ampPx = (height - 4) / 2;
+    const samplesPerSecond = wf.sampleRate;
+    const bucketSecs = wf.bucketSamples / samplesPerSecond;
+    const fpp = vp.framesPerPixel;
+
+    const spikes = spikeResultRef.current;
+    const spikeMaskSec: Uint8Array | null = spikes
+      ? buildSpikeMaskInSeconds(spikes.spikes)
+      : null;
+
+    for (let x = 0; x < w; x++) {
+      const frameAtX = vp.startFrame + x * fpp;
+      const tAtX = frameAtX / fps;
+      const startBucket = Math.max(0, Math.floor(tAtX / bucketSecs));
+      const endBucket = Math.max(
+        startBucket + 1,
+        Math.ceil((tAtX + fpp / fps) / bucketSecs),
+      );
+      if (startBucket >= wf.numBuckets) break;
+      let lo = 0;
+      let hi = 0;
+      const upper = Math.min(endBucket, wf.numBuckets);
+      for (let b = startBucket; b < upper; b++) {
+        const min = wf.peaks[b * 2];
+        const max = wf.peaks[b * 2 + 1];
+        if (min < lo) lo = min;
+        if (max > hi) hi = max;
+      }
+
+      let inSpike = false;
+      if (spikeMaskSec) {
+        const sStart = Math.floor(tAtX);
+        const sEnd = Math.max(sStart + 1, Math.ceil(tAtX + fpp / fps));
+        for (let s = sStart; s < sEnd; s++) {
+          if (s >= 0 && s < spikeMaskSec.length && spikeMaskSec[s]) { inSpike = true; break; }
+        }
+      }
+
+      const yLo = midY - (lo / 32768) * ampPx;
+      const yHi = midY - (hi / 32768) * ampPx;
+      const barTop = Math.min(yLo, yHi);
+      const barH = Math.max(1, Math.abs(yLo - yHi));
+      gfx.rect(x, barTop, 1, barH).fill({
+        color: inSpike ? WAVE_SPIKE : WAVE_FILL,
+        alpha: 0.85,
       });
     }
+
+    // Centerline.
+    gfx.rect(0, Math.round(midY), w, 1).fill(CENTERLINE);
+
+    // Spike underline strip.
+    if (spikes) {
+      for (const sp of spikes.spikes) {
+        const x0 = (sp.startSeconds * fps - vp.startFrame) / fpp;
+        const x1 = (sp.endSeconds * fps - vp.startFrame) / fpp;
+        if (x1 < 0 || x0 > w) continue;
+        const left = Math.max(0, x0);
+        const right = Math.min(w, x1);
+        gfx.rect(left, y + height - 2, Math.max(2, right - left), 2).fill(WAVE_SPIKE);
+      }
+    }
   }
+
+  function buildSpikeMaskInSeconds(spikes: readonly Spike[]): Uint8Array {
+    let lastSec = 0;
+    for (const sp of spikes) {
+      if (sp.endSeconds > lastSec) lastSec = sp.endSeconds;
+    }
+    const mask = new Uint8Array(Math.ceil(lastSec) + 1);
+    for (const sp of spikes) {
+      const start = Math.max(0, Math.floor(sp.startSeconds));
+      const end = Math.min(mask.length, Math.ceil(sp.endSeconds));
+      for (let s = start; s < end; s++) mask[s] = 1;
+    }
+    return mask;
+  }
+
+  function paintMotion() {
+    const gfx = motionGfxRef.current;
+    const w = widthRef.current;
+    if (!gfx || w <= 0) return;
+    gfx.clear();
+
+    const data = motion.data as MotionData | undefined;
+    if (!data) return;
+
+    const vp = useViewport.getState();
+    const y = LANE_OFFSETS.motion;
+    const height = LANE_MOTION_H;
+    const intervalSec = data.interval_s || 1.0;
+
+    // Baseline rule so the lane has a visible floor even when peaks are zero.
+    gfx.rect(0, y + height - 1, w, 1).fill(SEPARATOR);
+
+    for (let x = 0; x < w; x++) {
+      const frameAtX = vp.startFrame + x * vp.framesPerPixel;
+      const tStart = frameAtX / fps;
+      const tEnd = tStart + vp.framesPerPixel / fps;
+      const i0 = Math.max(0, Math.floor(tStart / intervalSec));
+      const i1 = Math.min(data.samples.length, Math.ceil(tEnd / intervalSec));
+      let peak = 0;
+      for (let i = i0; i < i1; i++) {
+        const v = data.samples[i];
+        if (v > peak) peak = v;
+      }
+      if (peak === 0) continue;
+      const h = Math.min(height - 2, Math.max(1, Math.round(peak * 6 * (height - 2))));
+      const top = y + (height - h);
+      // Continuous color across peak intensity; saturate to MOTION_HI at 0.5.
+      const t = Math.min(1, peak / 0.5);
+      const color = lerpColor(MOTION_LO, MOTION_HI, t);
+      gfx.rect(x, top, 1, h).fill(color);
+    }
+  }
+
+  function paintMarkers() {
+    const layer = markersLayerRef.current;
+    const w = widthRef.current;
+    if (!layer || w <= 0) return;
+    layer.removeChildren();
+    const vp = useViewport.getState();
+    const y = LANE_OFFSETS.markers;
+    const height = LANE_MARKERS_H;
+    const segHalf = (height - 12) / 2;
+    const segCenterY = y + height / 2;
+    const sel = useMarkerSelection.getState();
+    const selectedId = sel.selectedId;
+
+    for (const m of markersRef.current) {
+      const startPx = (m.start_frame - vp.startFrame) / vp.framesPerPixel;
+      const tint = hexToNum(m.color);
+      const g = new Graphics();
+      if (m.kind === "segment" && m.end_frame != null) {
+        const endPx = (m.end_frame - vp.startFrame) / vp.framesPerPixel;
+        if (endPx < -2 || startPx > w + 2) continue;
+        const x0 = Math.max(-2, startPx);
+        const x1 = Math.min(w + 2, endPx);
+        const widthPx = Math.max(2, x1 - x0);
+        g.rect(x0, segCenterY - segHalf, widthPx, segHalf * 2).fill({
+          color: tint,
+          alpha: m.id === selectedId ? 0.55 : 0.32,
+        });
+        g.rect(x0, segCenterY - segHalf, widthPx, segHalf * 2).stroke({
+          color: tint,
+          width: m.id === selectedId ? 2 : 1,
+        });
+      } else {
+        if (startPx < -8 || startPx > w + 8) continue;
+        // Pin: triangle on top of vertical stem.
+        g.poly([
+          startPx, y + 4,
+          startPx - 5, y + 12,
+          startPx + 5, y + 12,
+        ]).fill(tint);
+        g.rect(Math.round(startPx), y + 12, 1, height - 14).fill(
+          m.id === selectedId ? 0xffffff : tint,
+        );
+      }
+      layer.addChild(g);
+    }
+
+    // Pending-in band: translucent amber rectangle from pending-in to
+    // current playhead, dashed border. Tracked on the ticker while pending
+    // is active.
+    if (sel.pendingInFrame != null) {
+      const ph = usePlayhead.getState();
+      const f0 = Math.min(sel.pendingInFrame, ph.frame);
+      const f1 = Math.max(sel.pendingInFrame, ph.frame);
+      const x0 = (f0 - vp.startFrame) / vp.framesPerPixel;
+      const x1 = (f1 - vp.startFrame) / vp.framesPerPixel;
+      if (x1 >= 0 && x0 <= w) {
+        const left = Math.max(-2, x0);
+        const right = Math.min(w + 2, x1);
+        const widthPx = Math.max(2, right - left);
+        const band = new Graphics();
+        band.rect(left, y, widthPx, height).fill({ color: PENDING_BAND, alpha: 0.22 });
+        // Dashed border, 4-on / 3-off, on all four sides.
+        drawDashedRect(band, left, y, widthPx, height, PENDING_BAND, 4, 3);
+        layer.addChild(band);
+      }
+    }
+  }
+
+  // ---- Subscribe to data + viewport + selection changes and repaint. ----
+  useEffect(() => {
+    if (!appRef.current) return;
+    paintAll();
+    const unsubVp = useViewport.subscribe(() => paintAll());
+    const unsubSel = useMarkerSelection.subscribe(() => paintMarkers());
+    return () => {
+      unsubVp();
+      unsubSel();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [thumbs.data, waveform.data, motion.data, fps, frameCount, markers, thumbsTier, spikeResult]);
 
   return (
     <div className="relative bg-page select-none">
-      <div
-        ref={rootRef}
-        className="relative cursor-crosshair"
-        style={{ height: TOTAL_H }}
-        onMouseDown={onMouseDown}
-        onWheel={onWheel}
-      >
-        <canvas
-          ref={staticCanvasRef}
-          data-layer="static"
-          className="absolute inset-0"
-        />
-        <canvas
-          ref={overlayCanvasRef}
-          data-layer="overlay"
-          className="absolute inset-0 pointer-events-none"
-        />
+      <div className="flex">
+        <LaneGutter />
+        <div
+          ref={rootRef}
+          className="relative cursor-crosshair flex-1 min-w-0"
+          style={{ height: TOTAL_H }}
+          onMouseDown={onMouseDown}
+          onWheel={onWheel}
+        >
+          <div
+            ref={labelLayerRef}
+            className="absolute inset-x-0 top-0 pointer-events-none"
+            style={{ height: LANE_RULER_H }}
+          />
+        </div>
       </div>
 
       {/* Status strip below */}
@@ -381,284 +718,85 @@ export function Timeline(props: TimelineProps) {
   );
 }
 
-// ---------------------------------------------------------------------------
-// Drawers
-// ---------------------------------------------------------------------------
-
-function drawRuler(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  y: number,
-  startFrame: number,
-  fpp: number,
-  fps: number
-) {
-  if (fps <= 0 || fpp <= 0) return;
-  // Pick a major tick interval that lands on a "nice" number of seconds for
-  // the current zoom level. Aim for one major tick per ~140px.
-  const targetMajorPx = 140;
-  const targetMajorSeconds = (targetMajorPx * fpp) / fps;
-  const majorSec = pickNiceInterval(targetMajorSeconds);
-
-  ctx.fillStyle = "#9b9ba6";
-  ctx.font = "11px JetBrains Mono, ui-monospace, monospace";
-  ctx.textBaseline = "alphabetic";
-  ctx.strokeStyle = "#2a2a31";
-  ctx.lineWidth = 1;
-
-  const startSec = startFrame / fps;
-  const endSec = (startFrame + width * fpp) / fps;
-  const firstTick = Math.floor(startSec / majorSec) * majorSec;
-
-  for (let t = firstTick; t <= endSec + majorSec; t += majorSec) {
-    const f = t * fps;
-    const x = (f - startFrame) / fpp;
-    if (x < -50 || x > width + 50) continue;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(x) + 0.5, y);
-    ctx.lineTo(Math.round(x) + 0.5, y + 24);
-    ctx.stroke();
-    ctx.fillText(formatTickLabel(t, majorSec), Math.round(x) + 4, y + 16);
-  }
-
-  // Minor ticks: 5 per major.
-  const minorSec = majorSec / 5;
-  const firstMinor = Math.floor(startSec / minorSec) * minorSec;
-  ctx.strokeStyle = "#1c1c21";
-  for (let t = firstMinor; t <= endSec + minorSec; t += minorSec) {
-    const f = t * fps;
-    const x = (f - startFrame) / fpp;
-    if (x < -10 || x > width + 10) continue;
-    ctx.beginPath();
-    ctx.moveTo(Math.round(x) + 0.5, y + 18);
-    ctx.lineTo(Math.round(x) + 0.5, y + 24);
-    ctx.stroke();
-  }
+/**
+ * Left-hand lane labels. Pure HTML — does not interact with the canvas or
+ * input handlers; clicks here do not scrub the playhead. Labels are
+ * absolutely positioned at each lane's vertical offset so they line up with
+ * the canvas content next to them. The ruler row is intentionally unlabeled
+ * — its tick labels already occupy that space.
+ */
+function LaneGutter() {
+  const labelStyle: CSSProperties = {
+    position: "absolute",
+    right: 8,
+    fontFamily: "JetBrains Mono, ui-monospace, monospace",
+    fontSize: 10,
+    color: "#9b9ba6",
+    letterSpacing: "0.04em",
+    textTransform: "uppercase",
+    pointerEvents: "none",
+  };
+  const laneCenter = (offset: number, height: number) =>
+    offset + height / 2 - 6; // 6 ≈ half of 10px line-height
+  return (
+    <div
+      className="relative shrink-0"
+      style={{
+        width: LANE_GUTTER_W,
+        height: TOTAL_H,
+        background: "#0a0a0c",
+        borderRight: "1px solid #1c1c21",
+      }}
+      aria-hidden="true"
+    >
+      <span style={{ ...labelStyle, top: laneCenter(LANE_OFFSETS.thumbs, LANE_THUMBS_H) }}>Frames</span>
+      <span style={{ ...labelStyle, top: laneCenter(LANE_OFFSETS.wave, LANE_WAVE_H) }}>Audio</span>
+      <span style={{ ...labelStyle, top: laneCenter(LANE_OFFSETS.motion, LANE_MOTION_H) }}>Motion</span>
+      <span style={{ ...labelStyle, top: laneCenter(LANE_OFFSETS.markers, LANE_MARKERS_H) }}>Markers</span>
+    </div>
+  );
 }
 
-function pickNiceInterval(seconds: number): number {
-  if (seconds <= 0) return 1;
-  const candidates = [
-    1 / 60, 1 / 30, 1 / 10, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600,
-  ];
-  for (const c of candidates) if (c >= seconds) return c;
-  return candidates[candidates.length - 1];
+function drawPlayheadShape(g: Graphics) {
+  // 1 px vertical line full timeline height + a 6 px circle bulb at top.
+  g.rect(0, 0, 1, TOTAL_H).fill(PLAYHEAD);
+  g.circle(0, 4, 3).fill(PLAYHEAD);
 }
 
-function formatTickLabel(seconds: number, intervalSec: number): string {
-  if (intervalSec < 1) {
-    return `${seconds.toFixed(intervalSec < 0.1 ? 2 : 1)}s`;
-  }
-  const total = Math.round(seconds);
-  const s = total % 60;
-  const m = Math.floor(total / 60) % 60;
-  const h = Math.floor(total / 3600);
-  const pp = (n: number) => String(n).padStart(2, "0");
-  if (h > 0) return `${pp(h)}:${pp(m)}:${pp(s)}`;
-  return `${pp(m)}:${pp(s)}`;
+function lerpColor(a: number, b: number, t: number): number {
+  const ar = (a >> 16) & 0xff, ag = (a >> 8) & 0xff, ab = a & 0xff;
+  const br = (b >> 16) & 0xff, bg = (b >> 8) & 0xff, bb = b & 0xff;
+  const r = Math.round(ar + (br - ar) * t);
+  const g = Math.round(ag + (bg - ag) * t);
+  const bl = Math.round(ab + (bb - ab) * t);
+  return (r << 16) | (g << 8) | bl;
 }
 
-function drawThumbs(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  y: number,
-  height: number,
-  startFrame: number,
-  fpp: number,
-  fps: number,
-  thumbs: ReturnType<typeof useThumbs> extends { data: infer R } ? Exclude<R, undefined> : never
-) {
-  // Pixel-aligned tile draw. We aim to render one strip-tile per tile_w pixels.
-  const tileW = thumbs.manifest.tile_w;
-  const tileH = thumbs.manifest.tile_h;
-  const drawW = tileW; // 1:1 from sprite
-  const drawH = height;
-
-  for (let x = 0; x < width; x += drawW) {
-    const frameAtX = startFrame + x * fpp;
-    const idx = thumbs.tileIndexForFrame(frameAtX, fps);
-    const col = idx % thumbs.manifest.cols;
-    const row = Math.floor(idx / thumbs.manifest.cols);
-    ctx.drawImage(
-      thumbs.image,
-      col * tileW,
-      row * tileH,
-      tileW,
-      tileH,
-      x,
-      y,
-      drawW,
-      drawH
-    );
-  }
-}
-
-function drawWaveform(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  y: number,
-  height: number,
-  startFrame: number,
-  fpp: number,
-  fps: number,
-  wf: import("@/util/waveform").WaveformData
-) {
-  ctx.strokeStyle = "#4cc9f0";
-  ctx.fillStyle = "rgba(76, 201, 240, 0.35)";
-  ctx.lineWidth = 1;
-
-  const midY = y + height / 2;
-  const ampPx = (height - 4) / 2;
-  // For each pixel column, find the bucket that maps to it (or aggregate
-  // multiple buckets if zoomed out) and draw a vertical line min..max.
-  const samplesPerSecond = wf.sampleRate;
-  const bucketSecs = wf.bucketSamples / samplesPerSecond;
-  const bucketsPerPx = (fpp / fps) / bucketSecs;
-
-  ctx.beginPath();
-  for (let x = 0; x < width; x++) {
-    const frameAtX = startFrame + x * fpp;
-    const tAtX = frameAtX / fps;
-    const startBucket = Math.max(0, Math.floor(tAtX / bucketSecs));
-    const endBucket = Math.max(startBucket + 1, Math.ceil((tAtX + (fpp / fps)) / bucketSecs));
-    if (startBucket >= wf.numBuckets) break;
-    let lo = 0;
-    let hi = 0;
-    const upper = Math.min(endBucket, wf.numBuckets);
-    for (let b = startBucket; b < upper; b++) {
-      const min = wf.peaks[b * 2];
-      const max = wf.peaks[b * 2 + 1];
-      if (min < lo) lo = min;
-      if (max > hi) hi = max;
-    }
-    const yLo = midY - (lo / 32768) * ampPx;
-    const yHi = midY - (hi / 32768) * ampPx;
-    ctx.moveTo(x + 0.5, yHi);
-    ctx.lineTo(x + 0.5, yLo);
-    void bucketsPerPx;
-  }
-  ctx.stroke();
-
-  // Centerline.
-  ctx.strokeStyle = "#2a2a31";
-  ctx.beginPath();
-  ctx.moveTo(0, Math.round(midY) + 0.5);
-  ctx.lineTo(width, Math.round(midY) + 0.5);
-  ctx.stroke();
-}
-
-function drawMotion(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  y: number,
-  height: number,
-  startFrame: number,
-  fpp: number,
-  fps: number,
-  motion: MotionData
-) {
-  const intervalSec = motion.interval_s || 1.0;
-  const intervalFrames = intervalSec * fps;
-  // Each pixel column covers `fpp` frames = `fpp / fps` seconds. Find the
-  // motion sample(s) that fall inside the column and pick max.
-  ctx.strokeStyle = "#9b9ba6";
-  ctx.lineWidth = 1;
-  for (let x = 0; x < width; x++) {
-    const frameAtX = startFrame + x * fpp;
-    const tStart = frameAtX / fps;
-    const tEnd = tStart + fpp / fps;
-    const i0 = Math.max(0, Math.floor(tStart / intervalSec));
-    const i1 = Math.min(motion.samples.length, Math.ceil(tEnd / intervalSec));
-    let peak = 0;
-    for (let i = i0; i < i1; i++) {
-      const v = motion.samples[i];
-      if (v > peak) peak = v;
-    }
-    if (peak === 0) continue;
-    // Motion scores are typically 0..0.6 for sharp cuts; clamp visually.
-    const h = Math.min(height - 2, Math.max(1, Math.round(peak * 6 * (height - 2))));
-    const top = y + (height - h);
-    ctx.strokeStyle = peak > 0.3 ? "#ffb224" : "#5e5e6b";
-    ctx.beginPath();
-    ctx.moveTo(x + 0.5, y + height);
-    ctx.lineTo(x + 0.5, top);
-    ctx.stroke();
-    // Frame width that maps to this column — leave x++.
-    void intervalFrames;
-  }
-}
-
-function drawMarkers(
-  ctx: CanvasRenderingContext2D,
-  width: number,
-  y: number,
-  height: number,
-  startFrame: number,
-  fpp: number,
-  markers: MarkerRead[],
-  selectedId: string | null
-) {
-  const segHalf = (height - 12) / 2;
-  const segCenterY = y + height / 2;
-  for (const m of markers) {
-    const startPx = (m.start_frame - startFrame) / fpp;
-    if (m.kind === "segment" && m.end_frame != null) {
-      const endPx = (m.end_frame - startFrame) / fpp;
-      if (endPx < -2 || startPx > width + 2) continue;
-      const x0 = Math.max(-2, startPx);
-      const x1 = Math.min(width + 2, endPx);
-      ctx.fillStyle = withAlpha(m.color, m.id === selectedId ? 0.55 : 0.32);
-      ctx.fillRect(x0, segCenterY - segHalf, Math.max(2, x1 - x0), segHalf * 2);
-      ctx.strokeStyle = m.color;
-      ctx.lineWidth = m.id === selectedId ? 2 : 1;
-      ctx.strokeRect(x0 + 0.5, segCenterY - segHalf + 0.5, Math.max(2, x1 - x0) - 1, segHalf * 2 - 1);
-    } else {
-      if (startPx < -8 || startPx > width + 8) continue;
-      // Pin shape: triangle on top of vertical line.
-      ctx.fillStyle = m.color;
-      ctx.beginPath();
-      ctx.moveTo(startPx, y + 4);
-      ctx.lineTo(startPx - 5, y + 12);
-      ctx.lineTo(startPx + 5, y + 12);
-      ctx.closePath();
-      ctx.fill();
-      ctx.strokeStyle = m.id === selectedId ? "#fff" : m.color;
-      ctx.lineWidth = m.id === selectedId ? 1.5 : 1;
-      ctx.beginPath();
-      ctx.moveTo(Math.round(startPx) + 0.5, y + 12);
-      ctx.lineTo(Math.round(startPx) + 0.5, y + height - 2);
-      ctx.stroke();
-    }
-  }
-}
-
-function pickMarkerAt(
+function drawDashedRect(
+  g: Graphics,
   x: number,
-  markers: MarkerRead[],
-  vp: import("@/store/playhead").ViewportState
-): MarkerRead | null {
-  // Walk segments first (larger hit area), then points (within ±6 px of stem).
-  const HIT_PX = 6;
-  for (const m of markers) {
-    if (m.kind !== "segment" || m.end_frame == null) continue;
-    const x0 = (m.start_frame - vp.startFrame) / vp.framesPerPixel;
-    const x1 = (m.end_frame - vp.startFrame) / vp.framesPerPixel;
-    if (x >= x0 - 1 && x <= x1 + 1) return m;
+  y: number,
+  w: number,
+  h: number,
+  color: number,
+  dash: number,
+  gap: number,
+) {
+  const stride = dash + gap;
+  for (let i = 0; i < w; i += stride) {
+    const seg = Math.min(dash, w - i);
+    if (seg > 0) {
+      g.rect(x + i, y, seg, 1).fill(color);
+      g.rect(x + i, y + h - 1, seg, 1).fill(color);
+    }
   }
-  for (const m of markers) {
-    if (m.kind !== "point") continue;
-    const x0 = (m.start_frame - vp.startFrame) / vp.framesPerPixel;
-    if (Math.abs(x - x0) <= HIT_PX) return m;
+  for (let i = 0; i < h; i += stride) {
+    const seg = Math.min(dash, h - i);
+    if (seg > 0) {
+      g.rect(x, y + i, 1, seg).fill(color);
+      g.rect(x + w - 1, y + i, 1, seg).fill(color);
+    }
   }
-  return null;
-}
-
-function withAlpha(hex: string, a: number): string {
-  // Accepts #rrggbb. Returns rgba().
-  const r = parseInt(hex.slice(1, 3), 16) || 0;
-  const g = parseInt(hex.slice(3, 5), 16) || 0;
-  const b = parseInt(hex.slice(5, 7), 16) || 0;
-  return `rgba(${r}, ${g}, ${b}, ${a})`;
 }
 
 function formatDuration(seconds: number): string {

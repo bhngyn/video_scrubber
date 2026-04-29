@@ -15,12 +15,12 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Visit <http://localhost>. The compose stack binds `127.0.0.1` only; this tool
+Visit <http://localhost:666>. The compose stack binds `127.0.0.1` only; this tool
 has no auth and is not safe to expose beyond localhost.
 
 ## Container layout
 
-- **nginx** (`:80`): serves the frontend and range-streams `/data/incidents/*/derived/*`. Originals are explicitly forbidden via HTTP.
+- **nginx** (`:666`): serves the frontend and range-streams `/data/incidents/*/derived/*`. Originals are explicitly forbidden via HTTP.
 - **backend**: FastAPI (async). REST + SSE; never spawns ffmpeg.
 - **worker**: ffmpeg + ffprobe. Polls a SQLite job queue, three concurrent jobs by default.
 - **frontend**: Vite dev server, served by nginx.
@@ -32,7 +32,7 @@ investigator's source files; bind-mounted into the worker as `/test-videos`.
 
 1. `cp .env.example .env`. `TEST_VIDEOS_DIR` should point at the directory containing your sources; `HOST_DATA_ROOT` should be the absolute host path of `./data` (used by Premiere XML so it can find originals from the host).
 2. `docker compose up --build`.
-3. Visit <http://localhost>.
+3. Visit <http://localhost:666>.
 4. **Create one incident per video** (the natural test flow — the fixtures are from separate incidents).
 5. Use **"From /test-videos → Register"** to ingest each fixture instantly (hardlinked, no copy).
 6. Watch ingest progress — each video runs nine jobs:
@@ -68,9 +68,9 @@ make diag-health         # full health snapshot: DB pragmas, paths, ffmpeg, coun
 make diag-config         # resolved settings
 make diag-jobs           # 20 most recent jobs
 
-curl -s http://localhost/api/_diag/jobs/12 | jq           # job detail + log tail
-curl -s http://localhost/api/_diag/videos/<id>/files | jq # what derived assets exist
-curl -X POST http://localhost/api/_diag/jobs/12/requeue   # re-run a failed job
+curl -s http://localhost:666/api/_diag/jobs/12 | jq           # job detail + log tail
+curl -s http://localhost:666/api/_diag/videos/<id>/files | jq # what derived assets exist
+curl -X POST http://localhost:666/api/_diag/jobs/12/requeue   # re-run a failed job
 ```
 
 Structured JSON logs go to stdout (`docker compose logs -f worker | jq`) and to

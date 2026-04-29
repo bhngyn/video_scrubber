@@ -80,6 +80,20 @@ export interface TestVideoEntry {
   mtime: number;
 }
 
+// /api/_diag/storage — drives the proxy-nuke button label in /settings.
+export interface ProxyStorageStats {
+  videos: number;
+  proxies_present: number;
+  proxy_bytes_total: number;
+}
+
+export interface ProxyNukeResult {
+  ok: boolean;
+  files_removed: number;
+  bytes_reclaimed: number;
+  jobs_dropped: number;
+}
+
 // All nine job kinds in display order — used by the ingest progress strip.
 export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
   "hash",
@@ -174,6 +188,47 @@ export const DEFAULT_MARKER_COLOR = "#ffb224";
 
 export function paletteEntryFor(category: string): MarkerPaletteEntry {
   return MARKER_PALETTE.find((e) => e.category === category) ?? MARKER_PALETTE[2];
+}
+
+// ---------------------------------------------------------------------------
+// Marker categories (server-persisted registry, replaces hardcoded palette
+// for live UI consumers).
+// ---------------------------------------------------------------------------
+
+export interface MarkerCategoryRead {
+  id: string;
+  slug: string;
+  label: string;
+  color: string;
+  sort_order: number;
+  created_at: string;
+}
+
+export interface MarkerCategoryCreate {
+  label: string;
+  color: string;
+  sort_order?: number;
+}
+
+export interface MarkerCategoryUpdate {
+  label?: string;
+  color?: string;
+  sort_order?: number;
+}
+
+/** Resolve a marker's stored category slug against the live registry.
+ *  Falls back to the hardcoded palette when the registry hasn't loaded yet
+ *  or the slug refers to a deleted/unknown category. */
+export function resolveCategory(
+  slug: string,
+  categories: MarkerCategoryRead[] | undefined
+): { slug: string; label: string; color: string } {
+  if (categories) {
+    const hit = categories.find((c) => c.slug === slug);
+    if (hit) return { slug: hit.slug, label: hit.label, color: hit.color };
+  }
+  const fallback = paletteEntryFor(slug);
+  return { slug: fallback.category, label: fallback.label, color: fallback.color };
 }
 
 // ---------------------------------------------------------------------------

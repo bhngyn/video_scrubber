@@ -1,14 +1,15 @@
 import { useRef, useState } from "react";
-import { FileVideo, FolderInput, Upload } from "lucide-react";
+import { FileVideo, Upload } from "lucide-react";
 
 import { Button } from "@/components/Button";
 import {
+  useIncidentJobsLive,
   useIncidentVideos,
-  useRegisterFromPath,
   useTestVideos,
   useUploadVideo,
 } from "@/lib/queries";
 import { cn } from "@/lib/cn";
+import { TestVideoBrowser } from "@/components/TestVideoBrowser";
 import { VideoRow } from "@/components/VideoRow";
 
 interface IngestPanelProps {
@@ -19,9 +20,13 @@ export function IngestPanel({ incidentId }: IngestPanelProps) {
   const { data: videos = [], isLoading } = useIncidentVideos(incidentId, { pollMs: 1500 });
   const { data: testVideos = [] } = useTestVideos(incidentId);
   const upload = useUploadVideo(incidentId);
-  const registerFromPath = useRegisterFromPath(incidentId);
   const [dragHover, setDragHover] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  // One SSE per incident, multiplexed across every video. Replaces the
+  // per-video useJobsLive that used to live in VideoRow and was hitting the
+  // browser's ~6 EventSource cap once an incident had >5 videos.
+  useIncidentJobsLive(incidentId);
 
   // Filter out test videos that already correspond to a registered video in
   // this incident (matching by filename — imperfect, but useful here).
@@ -103,46 +108,11 @@ export function IngestPanel({ incidentId }: IngestPanelProps) {
       </div>
 
       {testVideos.length > 0 && (
-        <div className="border border-border rounded-md bg-panel p-3">
-          <div className="flex items-center gap-2 mb-2">
-            <FolderInput size={14} className="text-ink-secondary" />
-            <h3 className="text-sm font-medium">From /test-videos</h3>
-            <span className="text-xs text-ink-tertiary">
-              dev: hardlink, no copy
-            </span>
-          </div>
-          <ul className="space-y-1">
-            {testVideos.map((tv) => {
-              const alreadyAdded = registeredFilenames.has(tv.name);
-              return (
-                <li
-                  key={tv.relative_path}
-                  className="flex items-center justify-between gap-2 text-sm py-0.5"
-                >
-                  <span
-                    className="font-mono text-xs text-ink-secondary truncate"
-                    title={tv.relative_path}
-                  >
-                    {tv.relative_path}
-                  </span>
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-xs text-ink-tertiary font-mono">
-                      {(tv.size_bytes / 1e6).toFixed(1)} MB
-                    </span>
-                    <Button
-                      size="sm"
-                      variant={alreadyAdded ? "ghost" : "secondary"}
-                      disabled={alreadyAdded || registerFromPath.isPending}
-                      onClick={() => registerFromPath.mutate(tv.relative_path)}
-                    >
-                      {alreadyAdded ? "Added" : "Register"}
-                    </Button>
-                  </div>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
+        <TestVideoBrowser
+          incidentId={incidentId}
+          entries={testVideos}
+          registeredFilenames={registeredFilenames}
+        />
       )}
 
       <div>

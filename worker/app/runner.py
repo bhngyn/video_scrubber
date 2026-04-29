@@ -1,20 +1,21 @@
 """Worker job-claim loop.
 
-A single async event loop drives N workers (default ``min(cpu//2, 3)``). Each
-worker repeatedly claims a single ``pending`` job in an atomic UPDATE…RETURNING,
-runs the registered handler with full stderr captured to ``data/logs/jobs/<id>.log``,
-and persists status/error/progress.
-
-Concurrency is bounded by an ``asyncio.Semaphore`` so we don't fork too many
-ffmpegs at once.
+Two pools run side-by-side: an *analysis* pool (default ``min(cpu//2, 3)``)
+handles every job kind except ``proxy``, and a dedicated *proxy* pool
+(default 1) handles only ``proxy`` jobs. The split exists so that the proxy
+job — which gates playback — never sits behind a slow waveform/motion job for
+its CPU slot. Each loop claims a single ``pending`` job in an atomic
+UPDATE…RETURNING, filtered by the pool's kind whitelist.
 """
 from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import socket
 import traceback
 from datetime import datetime, timezone
+from pathlib import Path
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -23,7 +24,7 @@ from sasha_common.config import get_settings
 from sasha_common.db.models import JobKind, JobStatus, ProcessingJob, Video
 from sasha_common.db.session import session_factory
 from sasha_common.log import bind_contextvars, clear_contextvars, get_logger
-from sasha_common.storage import job_log_path
+from sasha_common.storage import job_log_path, proxy_path
 
 from .jobs import base as jobs_base
 from .jobs import hash_job  # noqa: F401  (registers handler)
@@ -47,18 +48,67 @@ def _worker_id() -> str:
 
 # Job-claim SQL. We try to claim one pending row and flip it to processing
 # atomically so two workers can't grab the same job. SQLite supports
-# ``UPDATE … RETURNING`` since 3.35.
-_CLAIM_SQL = text(
-    """
+# ``UPDATE … RETURNING`` since 3.35. Two variants: the proxy pool only claims
+# proxy jobs; the analysis pool claims everything else.
+#
+# Ordering: prefer the earliest-uploaded video so a batch of registrations
+# drains in submission order rather than fanning out (every video stuck at
+# "Ingesting 8/9" simultaneously). Within one video the kind-priority CASE
+# is defensive — the current pipeline never enqueues two derived kinds in a
+# way that the priority would matter, but tying ordering to a stable per-kind
+# rank keeps behaviour deterministic and matches CLAUDE.md's pipeline order.
+# ``scripts/proxy_worker_host.py`` MUST mirror this ordering.
+_CLAIM_KIND_PRIORITY_SQL = """
+        CASE pj.kind
+          WHEN 'hash'           THEN 0
+          WHEN 'probe'          THEN 1
+          WHEN 'proxy'          THEN 2
+          WHEN 'waveform_1s'    THEN 3
+          WHEN 'thumbs_1s'      THEN 4
+          WHEN 'waveform_100ms' THEN 5
+          WHEN 'waveform_10ms'  THEN 6
+          WHEN 'thumbs_5f'      THEN 7
+          WHEN 'motion'         THEN 8
+          ELSE 99
+        END
+"""
+
+_CLAIM_PROXY_SQL = text(
+    f"""
     UPDATE processing_jobs
        SET status = 'processing',
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
      WHERE id = (
-        SELECT id FROM processing_jobs
-         WHERE status = 'pending'
-         ORDER BY id ASC
+        SELECT pj.id
+          FROM processing_jobs pj
+          JOIN videos v ON v.id = pj.video_id
+         WHERE pj.status = 'pending' AND pj.kind = 'proxy'
+         ORDER BY v.created_at ASC,
+                  {_CLAIM_KIND_PRIORITY_SQL} ASC,
+                  pj.id ASC
+         LIMIT 1
+     )
+    RETURNING id
+    """
+)
+
+_CLAIM_ANALYSIS_SQL = text(
+    f"""
+    UPDATE processing_jobs
+       SET status = 'processing',
+           worker_id = :worker_id,
+           claimed_at = :now,
+           started_at = :now
+     WHERE id = (
+        SELECT pj.id
+          FROM processing_jobs pj
+          JOIN videos v ON v.id = pj.video_id
+         WHERE pj.status = 'pending' AND pj.kind != 'proxy'
+         ORDER BY v.created_at ASC,
+                  {_CLAIM_KIND_PRIORITY_SQL} ASC,
+                  pj.id ASC
          LIMIT 1
      )
     RETURNING id
@@ -66,9 +116,9 @@ _CLAIM_SQL = text(
 )
 
 
-async def _claim_one(session: AsyncSession) -> int | None:
+async def _claim_one(session: AsyncSession, claim_sql) -> int | None:
     res = await session.execute(
-        _CLAIM_SQL, {"worker_id": _worker_id(), "now": _utcnow()}
+        claim_sql, {"worker_id": _worker_id(), "now": _utcnow()}
     )
     row = res.first()
     await session.commit()
@@ -232,14 +282,20 @@ async def _enqueue_post_probe(session: AsyncSession, video: Video) -> None:
         )
 
 
-async def worker_loop(loop_id: int, semaphore: asyncio.Semaphore, stop: asyncio.Event) -> None:
-    """One worker loop. N of these run concurrently."""
+async def worker_loop(
+    loop_id: str,
+    semaphore: asyncio.Semaphore,
+    claim_sql,
+    stop: asyncio.Event,
+) -> None:
+    """One worker loop. Each pool spawns N of these; ``claim_sql`` decides
+    which kinds the loop is allowed to claim."""
     sf = session_factory()
     backoff_s = 0.25
     while not stop.is_set():
         async with sf() as session:
             try:
-                job_id = await _claim_one(session)
+                job_id = await _claim_one(session, claim_sql)
             except Exception as exc:  # noqa: BLE001
                 log.warning("claim_error", error=str(exc), loop=loop_id)
                 await asyncio.sleep(min(backoff_s, 5.0))
@@ -259,9 +315,15 @@ async def worker_loop(loop_id: int, semaphore: asyncio.Semaphore, stop: asyncio.
 async def reconcile_stale_claims() -> int:
     """Reset jobs left in ``processing`` from a previous worker run.
 
-    A stale claim means: status='processing', worker_id != ours. Without this,
-    a worker crash or compose restart leaves the job hung forever — nothing
-    will ever flip it back to pending.
+    A stale claim means: status='processing', worker_id != ours, AND not held
+    by the host-side proxy worker. Without this, a worker crash or compose
+    restart leaves the job hung forever — nothing will ever flip it back to
+    pending. We must NOT reset host-worker claims (worker_id LIKE 'host/%')
+    because that worker runs out-of-process and may be mid-encode when this
+    container restarts; resetting its claim would let another worker grab the
+    same job and produce a corrupted proxy. The host worker has its own
+    reconciler scoped to ``host/`` claims via
+    ``/api/_internal/host-proxy/reconcile-stale``.
     """
     sf = session_factory()
     async with sf() as session:
@@ -277,22 +339,129 @@ async def reconcile_stale_claims() -> int:
                        finished_at = NULL,
                        progress = 0
                  WHERE status = 'processing'
+                   AND (worker_id IS NULL OR worker_id NOT LIKE 'host/%')
+                   AND (worker_id IS NULL OR worker_id != :our_worker_id)
                 """
-            )
+            ),
+            {"our_worker_id": _worker_id()},
         )
         await session.commit()
         return res.rowcount or 0
 
 
+def _warn_if_proxy_root_missing() -> None:
+    settings = get_settings()
+    if settings.proxy_data_root is None:
+        return
+    root = settings.proxy_data_root_resolved
+    if not root.exists() or not root.is_dir():
+        log.warning(
+            "proxy_data_root_unavailable",
+            path=str(root),
+            hint="proxy jobs will fail until the drive is mounted; other jobs unaffected",
+        )
+
+
+def _migrate_existing_proxies() -> None:
+    """One-shot migration of in-place proxies to an external proxy root.
+
+    Idempotent: skips files already present at the destination, so it's safe
+    across worker restarts and partial migrations. Per-file failures are logged
+    and non-fatal — the worker must come up regardless.
+    """
+    settings = get_settings()
+    src_root = settings.data_root.resolve()
+    dst_root = settings.proxy_data_root_resolved.resolve()
+    if src_root == dst_root:
+        return
+    # Same physical directory via different mount points (the default-mode
+    # docker-compose layout, where /proxy-data and /data both bind-mount
+    # ./data). Nothing to migrate; don't walk and log spuriously.
+    try:
+        if src_root.is_dir() and dst_root.is_dir() and os.path.samefile(src_root, dst_root):
+            return
+    except OSError:
+        pass
+
+    legacy_root = src_root / "incidents"
+    if not legacy_root.exists():
+        return
+
+    moved = 0
+    skipped = 0
+    failed = 0
+    for src in legacy_root.glob("*/derived/*/proxy.mp4"):
+        try:
+            # incidents/<inc>/derived/<vid>/proxy.mp4
+            video_id = src.parent.name
+            incident_id = src.parent.parent.parent.name
+        except IndexError:
+            continue
+        target = proxy_path(incident_id, video_id)
+        if target == src:
+            continue
+        if target.exists():
+            skipped += 1
+            continue
+        try:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            staging = target.with_suffix(".mp4.migrating")
+            shutil.copy2(src, staging)
+            if staging.stat().st_size != src.stat().st_size:
+                staging.unlink(missing_ok=True)
+                raise RuntimeError("size mismatch after copy")
+            os.replace(staging, target)
+            os.remove(src)
+            moved += 1
+        except Exception as exc:
+            failed += 1
+            log.warning(
+                "proxy_migration_failed",
+                src=str(src),
+                target=str(target),
+                error=repr(exc),
+            )
+
+    if moved or skipped or failed:
+        log.info(
+            "proxy_migration_summary",
+            moved=moved,
+            skipped_already_present=skipped,
+            failed=failed,
+            src_root=str(src_root),
+            dst_root=str(dst_root),
+        )
+
+
 async def run_workers(stop: asyncio.Event) -> None:
     settings = get_settings()
-    n = settings.resolved_concurrency()
+    analysis_n = settings.resolved_concurrency()
+    proxy_n = settings.resolved_proxy_concurrency()
     reset = await reconcile_stale_claims()
     if reset:
         log.info("reconciled_stale_jobs", count=reset)
-    semaphore = asyncio.Semaphore(n)
-    log.info("worker_loops_starting", n=n)
-    tasks = [asyncio.create_task(worker_loop(i, semaphore, stop)) for i in range(n)]
+    _warn_if_proxy_root_missing()
+    _migrate_existing_proxies()
+    log.info("worker_loops_starting", analysis=analysis_n, proxy=proxy_n)
+    if analysis_n == 0 and proxy_n == 0:
+        log.warning("both_pools_disabled")
+    tasks: list[asyncio.Task] = []
+    if analysis_n > 0:
+        analysis_sem = asyncio.Semaphore(analysis_n)
+        for i in range(analysis_n):
+            tasks.append(
+                asyncio.create_task(
+                    worker_loop(f"analysis-{i}", analysis_sem, _CLAIM_ANALYSIS_SQL, stop)
+                )
+            )
+    if proxy_n > 0:
+        proxy_sem = asyncio.Semaphore(proxy_n)
+        for i in range(proxy_n):
+            tasks.append(
+                asyncio.create_task(
+                    worker_loop(f"proxy-{i}", proxy_sem, _CLAIM_PROXY_SQL, stop)
+                )
+            )
     try:
         await stop.wait()
     finally:

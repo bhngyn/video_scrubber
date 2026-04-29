@@ -3,10 +3,15 @@ services:
     image: nginx:1.27-alpine
     container_name: sasha-nginx
     ports:
-      - "127.0.0.1:80:80"
+      - "127.0.0.1:666:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./data:/data:ro
+      # When PROXY_DATA_ROOT is unset, this resolves to ./data — same host
+      # inode set as /data above, so existing proxies remain accessible without
+      # migration. When set (e.g. /Volumes/MyDrive/sasha-proxies), nginx serves
+      # proxies straight off the external drive.
+      - "${PROXY_DATA_ROOT:-./data}:/proxy-data:ro"
     depends_on:
       - backend
       - frontend
@@ -22,6 +27,10 @@ services:
       - TEST_VIDEOS_ROOT=/test-videos
       - DB_PATH=/data/incidents.db
       - HOST_DATA_ROOT=${HOST_DATA_ROOT:-./data}
+      # In-container path of the proxy bind-mount below. The host-shell
+      # PROXY_DATA_ROOT (when set) feeds the bind-mount source; the container
+      # always sees the mount at /proxy-data regardless.
+      - PROXY_DATA_ROOT=/proxy-data
       - INVESTIGATOR_NAME=${INVESTIGATOR_NAME:-Investigator}
       - ENABLE_DIAGNOSTICS=${ENABLE_DIAGNOSTICS:-1}
       - DEV_INGEST_FROM_PATH=${DEV_INGEST_FROM_PATH:-1}
@@ -29,6 +38,7 @@ services:
       - CONTAINER_ROLE=backend
     volumes:
       - ./data:/data
+      - "${PROXY_DATA_ROOT:-./data}:/proxy-data"
       - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
       - ./backend:/app/backend
       - ./common:/app/common
@@ -45,11 +55,18 @@ services:
       - DATA_ROOT=/data
       - TEST_VIDEOS_ROOT=/test-videos
       - DB_PATH=/data/incidents.db
+      # See backend service: PROXY_DATA_ROOT in the container is always the
+      # in-container mountpoint; the host-shell value (when set) only steers
+      # the bind-mount source below.
+      - PROXY_DATA_ROOT=/proxy-data
       - WORKER_MAX_CONCURRENCY=${WORKER_MAX_CONCURRENCY:-}
+      - PROXY_MAX_CONCURRENCY=${PROXY_MAX_CONCURRENCY:-}
+      - PROXY_X264_PRESET=${PROXY_X264_PRESET:-veryfast}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - CONTAINER_ROLE=worker
     volumes:
       - ./data:/data
+      - "${PROXY_DATA_ROOT:-./data}:/proxy-data"
       - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
       - ./worker:/app/worker
       - ./common:/app/common

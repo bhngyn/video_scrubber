@@ -16,12 +16,13 @@ from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import func, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from sasha_common.config import Settings, get_settings
 from sasha_common.db.models import (
     Incident,
+    JobKind,
     JobStatus,
     Marker,
     ProcessingJob,
@@ -30,6 +31,7 @@ from sasha_common.db.models import (
     Video,
 )
 from sasha_common.db.session import async_session
+from sasha_common.log import get_logger
 from sasha_common.storage import (
     derived_dir,
     job_log_path,
@@ -44,6 +46,7 @@ from sasha_common.storage import (
 from app.services import sse_buffer
 
 router = APIRouter(prefix="/_diag", tags=["diagnostics"])
+log = get_logger("backend.diag")
 
 _STARTED_AT = datetime.now(timezone.utc)
 
@@ -171,6 +174,10 @@ async def config(settings: Settings = Depends(_ensure_enabled)) -> dict[str, Any
         "container_role": settings.container_role,
         "log_level": settings.log_level,
         "data_root": str(settings.data_root),
+        "proxy_data_root": (
+            str(settings.proxy_data_root) if settings.proxy_data_root else None
+        ),
+        "proxy_data_root_resolved": str(settings.proxy_data_root_resolved),
         "test_videos_root": str(settings.test_videos_root),
         "db_path": str(settings.db_path),
         "investigator_name": settings.investigator_name,
@@ -178,6 +185,9 @@ async def config(settings: Settings = Depends(_ensure_enabled)) -> dict[str, Any
         "dev_ingest_from_path": settings.dev_ingest_from_path,
         "worker_max_concurrency": settings.worker_max_concurrency,
         "resolved_concurrency": settings.resolved_concurrency(),
+        "proxy_max_concurrency": settings.proxy_max_concurrency,
+        "resolved_proxy_concurrency": settings.resolved_proxy_concurrency(),
+        "proxy_x264_preset": settings.proxy_x264_preset,
     }
 
 
@@ -410,3 +420,141 @@ async def diag_export_preview(
 
     body = await _build_payload(session, incident_id)
     return Response(content=body, media_type="text/xml")
+
+
+# ---------------------------------------------------------------------------
+# Storage stats + proxy nuke (reclaim disk on demand — one button in the UI)
+# ---------------------------------------------------------------------------
+
+
+@router.get("/storage")
+async def diag_storage(
+    session: AsyncSession = Depends(async_session),
+    _: Settings = Depends(_ensure_enabled),
+) -> dict[str, Any]:
+    """Aggregate proxy storage stats. Drives the button label in /settings."""
+    videos = (await session.execute(select(Video))).scalars().all()
+    proxy_bytes = 0
+    proxies_present = 0
+    for v in videos:
+        p = proxy_path(v.incident_id, v.id)
+        try:
+            if p.exists():
+                proxy_bytes += p.stat().st_size
+                proxies_present += 1
+        except OSError:
+            pass
+    return {
+        "videos": len(videos),
+        "proxies_present": proxies_present,
+        "proxy_bytes_total": proxy_bytes,
+    }
+
+
+@router.delete("/proxies")
+async def diag_purge_all_proxies(
+    session: AsyncSession = Depends(async_session),
+    _: Settings = Depends(_ensure_enabled),
+) -> dict[str, Any]:
+    """Delete every proxy.mp4 (+ any proxy.partial.mp4) and drop every proxy
+    ProcessingJob row so the worker won't auto-regenerate. Per-video
+    regeneration is via ``POST /videos/{id}/proxy/regenerate``.
+    """
+    videos = (await session.execute(select(Video))).scalars().all()
+
+    bytes_reclaimed = 0
+    files_removed = 0
+    for v in videos:
+        target = proxy_path(v.incident_id, v.id)
+        partial = target.parent / "proxy.partial.mp4"
+        for path in (target, partial):
+            try:
+                if path.exists():
+                    bytes_reclaimed += path.stat().st_size
+                    path.unlink()
+                    files_removed += 1
+            except OSError as exc:
+                log.warning(
+                    "proxy_nuke_unlink_failed",
+                    path=str(path),
+                    video_id=v.id,
+                    error=str(exc),
+                )
+
+    res = await session.execute(
+        delete(ProcessingJob).where(ProcessingJob.kind == JobKind.proxy)
+    )
+    rows_deleted = res.rowcount or 0
+    await session.commit()
+
+    log.info(
+        "proxies_nuked",
+        files_removed=files_removed,
+        bytes_reclaimed=bytes_reclaimed,
+        rows_deleted=rows_deleted,
+    )
+    return {
+        "ok": True,
+        "files_removed": files_removed,
+        "bytes_reclaimed": bytes_reclaimed,
+        "jobs_dropped": rows_deleted,
+    }
+
+
+@router.post("/videos/{video_id}/proxy/regenerate")
+async def diag_regenerate_video_proxy(
+    video_id: str,
+    force: bool = Query(False, description="Drop existing proxy job + file before re-enqueueing."),
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    video = await session.get(Video, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    existing = (
+        await session.execute(
+            select(ProcessingJob).where(
+                ProcessingJob.video_id == video_id,
+                ProcessingJob.kind == JobKind.proxy,
+            )
+        )
+    ).scalar_one_or_none()
+    if existing is not None:
+        if not force:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Proxy job already exists with status={existing.status.value}. "
+                    "Pass ?force=true to drop it and re-encode from scratch."
+                ),
+            )
+        # User asked to force a re-encode. Drop the old job row + the on-disk
+        # proxy so the new job starts from a clean slate. The next worker pick
+        # writes proxy.partial.mp4 and atomically replaces, so we don't need to
+        # worry about a race with playback — the old file just disappears for
+        # the duration of the encode.
+        await session.delete(existing)
+        proxy_file = proxy_path(video.incident_id, video.id)
+        try:
+            proxy_file.unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning(
+                "proxy_force_regen_unlink_failed",
+                video_id=video_id,
+                path=str(proxy_file),
+                error=str(exc),
+            )
+
+    job = ProcessingJob(
+        video_id=video_id,
+        kind=JobKind.proxy,
+        status=JobStatus.pending,
+        progress=0,
+        attempts=0,
+    )
+    session.add(job)
+    await session.commit()
+    await session.refresh(job)
+    log.info("proxy_regenerate_enqueued", video_id=video_id, job_id=job.id, force=force)
+    return {"ok": True, "job": _job_to_dict(job)}

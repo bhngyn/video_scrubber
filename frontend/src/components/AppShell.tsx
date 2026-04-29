@@ -1,4 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
+import { Settings as SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { cn } from "@/lib/cn";
 
@@ -10,6 +11,7 @@ interface AppShellProps {
 export function AppShell({ children, rightSlot }: AppShellProps) {
   const location = useLocation();
   const onHome = location.pathname === "/";
+  const onSettings = location.pathname === "/settings";
 
   return (
     <div className="min-h-full flex flex-col">
@@ -28,7 +30,22 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
             video investigation
           </span>
         </div>
-        <div className="flex items-center gap-3">{rightSlot}</div>
+        <div className="flex items-center gap-3">
+          {rightSlot}
+          <Link
+            to="/settings"
+            title="Settings"
+            aria-label="Settings"
+            className={cn(
+              "p-1.5 rounded transition-colors",
+              onSettings
+                ? "text-ink-primary bg-card"
+                : "text-ink-tertiary hover:text-ink-primary hover:bg-card"
+            )}
+          >
+            <SettingsIcon size={16} />
+          </Link>
+        </div>
       </header>
       <main className="flex-1 flex flex-col">{children}</main>
     </div>

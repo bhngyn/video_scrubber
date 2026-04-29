@@ -8,8 +8,8 @@ import { Button } from "@/components/Button";
 import { AutosaveIndicator } from "@/components/AutosaveIndicator";
 import { Field, TextArea, TextInput } from "@/components/Field";
 import { useAutosave } from "@/hooks/useAutosave";
-import { useDeleteMarker, useUpdateMarker } from "@/lib/queries";
-import { MARKER_PALETTE, paletteEntryFor, type MarkerRead } from "@/lib/types";
+import { useDeleteMarker, useMarkerCategories, useUpdateMarker } from "@/lib/queries";
+import { resolveCategory, type MarkerRead } from "@/lib/types";
 import { formatFrameLabel, formatTimecode, frameToTime } from "@/util/frames";
 import { useMarkerSelection } from "@/store/markers";
 
@@ -24,6 +24,7 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
   const setSelected = useMarkerSelection((s) => s.setSelected);
   const update = useUpdateMarker(videoId);
   const del = useDeleteMarker(videoId);
+  const { data: categories } = useMarkerCategories();
 
   const marker = selectedId ? markers.find((m) => m.id === selectedId) ?? null : null;
 
@@ -57,10 +58,10 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
     initial: marker?.category ?? "amber",
     save: async (v) => {
       if (!marker) return;
-      const palette = paletteEntryFor(v);
+      const resolved = resolveCategory(v, categories);
       await update.mutateAsync({
         id: marker.id,
-        patch: { category: v, color: palette.color },
+        patch: { category: v, color: resolved.color },
       });
     },
   });
@@ -86,7 +87,7 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
     }
   }
 
-  const palette = paletteEntryFor(marker.category);
+  const palette = resolveCategory(marker.category, categories);
   const aggregate =
     [labelSave, descSave, catSave].find((s) => s.state === "error")?.state ??
     [labelSave, descSave, catSave].find((s) => s.state === "saving")?.state ??
@@ -128,13 +129,13 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
 
         <Field label="Category">
           <div className="flex flex-wrap gap-1.5">
-            {MARKER_PALETTE.map((p) => (
+            {(categories ?? []).map((p) => (
               <button
-                key={p.category}
-                onClick={() => setCategory(p.category)}
+                key={p.slug}
+                onClick={() => setCategory(p.slug)}
                 className={
                   "h-6 w-6 rounded-full border-2 transition-transform " +
-                  (category === p.category
+                  (category === p.slug
                     ? "border-ink-primary scale-110"
                     : "border-transparent hover:scale-105")
                 }

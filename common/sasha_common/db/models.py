@@ -198,6 +198,19 @@ class Marker(Base):
     video: Mapped[Video] = relationship(back_populates="markers")
 
 
+class MarkerCategory(Base):
+    __tablename__ = "marker_categories"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    label: Mapped[str] = mapped_column(String(64), nullable=False)
+    color: Mapped[str] = mapped_column(String(16), nullable=False)
+    sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
 class SyncGroup(Base):
     __tablename__ = "sync_groups"
 

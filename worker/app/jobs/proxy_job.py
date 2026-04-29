@@ -10,20 +10,46 @@ job's progress field so the UI shows live %.
 from __future__ import annotations
 
 import asyncio
+import os
 import re
 import time
 
+from sasha_common.config import get_settings
 from sasha_common.db.models import JobKind
 from sasha_common.storage import (
-    ensure_derived_layout,
+    ensure_proxy_layout,
     proxy_path,
 )
+
+# Refuse to start an encode if the proxy filesystem has less than this free.
+# Picked so a typical 720p body-cam clip (a few hundred MB) has headroom while
+# also catching "drive unmounted" → ``statvfs`` of an empty mountpoint reports
+# the host root's free space, but a missing mountpoint raises FileNotFoundError
+# which we surface verbatim.
+_MIN_FREE_BYTES = 256 * 1024 * 1024
 
 from .base import JobContext, register, stream_subprocess
 
 
 _OUT_TIME_RE = re.compile(r"out_time_ms=(\d+)")
 _PROGRESS_FLUSH_INTERVAL_S = 1.0
+# Whitelist mirrors x264's preset names. An unknown value would crash ffmpeg
+# mid-job; better to fall back loudly here than fail every proxy until the env
+# is fixed.
+_VALID_X264_PRESETS = frozenset(
+    {
+        "ultrafast",
+        "superfast",
+        "veryfast",
+        "faster",
+        "fast",
+        "medium",
+        "slow",
+        "slower",
+        "veryslow",
+        "placebo",
+    }
+)
 
 
 @register(JobKind.proxy)
@@ -33,10 +59,29 @@ async def run(ctx: JobContext) -> None:
     src = ctx.video.original_path
     duration = ctx.video.duration_seconds
 
-    ensure_derived_layout(incident_id, video_id)
+    ensure_proxy_layout(incident_id, video_id)
     target = proxy_path(incident_id, video_id)
     # Keep the .mp4 extension at the end so ffmpeg can infer the muxer.
     target_partial = target.parent / "proxy.partial.mp4"
+
+    try:
+        stv = os.statvfs(target.parent)
+        free_bytes = stv.f_bavail * stv.f_frsize
+    except OSError as exc:
+        raise RuntimeError(
+            f"proxy storage at {target.parent} unreachable: {exc}"
+        ) from exc
+    if free_bytes < _MIN_FREE_BYTES:
+        raise RuntimeError(
+            f"proxy storage at {target.parent} has only {free_bytes} bytes free "
+            f"(minimum {_MIN_FREE_BYTES}); is the external drive full or unmounted?"
+        )
+
+    settings = get_settings()
+    preset = settings.proxy_x264_preset
+    if preset not in _VALID_X264_PRESETS:
+        ctx.log(f"proxy: ignoring unknown PROXY_X264_PRESET={preset!r}, using veryfast")
+        preset = "veryfast"
 
     # Recipe per CLAUDE.md. -vsync cfr coerces VFR; -g 1 + -keyint_min 1 gives
     # all-intra (every frame a keyframe → frame-accurate seek).
@@ -51,7 +96,7 @@ async def run(ctx: JobContext) -> None:
         "-profile:v",
         "main",
         "-preset",
-        "fast",
+        preset,
         "-crf",
         "23",
         "-g",
@@ -59,7 +104,7 @@ async def run(ctx: JobContext) -> None:
         "-keyint_min",
         "1",
         "-vf",
-        "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease",
+        "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2",
         "-c:a",
         "aac",
         "-b:a",

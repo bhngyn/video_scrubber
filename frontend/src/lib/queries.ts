@@ -14,9 +14,14 @@ import type {
   IncidentSummary,
   IncidentUpdate,
   JobRead,
+  MarkerCategoryCreate,
+  MarkerCategoryRead,
+  MarkerCategoryUpdate,
   MarkerCreate,
   MarkerRead,
   MarkerUpdate,
+  ProxyNukeResult,
+  ProxyStorageStats,
   SyncGroupCreate,
   SyncGroupRead,
   SyncMemberRead,
@@ -32,8 +37,10 @@ const k = {
   jobs: (videoId: string) => ["video", videoId, "jobs"] as const,
   testVideos: (incidentId: string) => ["incident", incidentId, "test-videos"] as const,
   markers: (videoId: string) => ["video", videoId, "markers"] as const,
+  markerCategories: ["marker-categories"] as const,
   syncGroups: (incidentId: string) => ["incident", incidentId, "sync-groups"] as const,
   syncGroup: (id: string) => ["sync-group", id] as const,
+  proxyStorage: ["diag", "storage"] as const,
 };
 
 export function useIncidents() {
@@ -272,6 +279,53 @@ export function useDeleteMarker(videoId: string) {
   });
 }
 
+// ---------------------------------------------------------------------------
+// Marker categories (global registry, edited in /settings)
+// ---------------------------------------------------------------------------
+
+export function useMarkerCategories() {
+  return useQuery({
+    queryKey: k.markerCategories,
+    queryFn: () => api.get<MarkerCategoryRead[]>("/api/marker-categories"),
+    staleTime: 60_000,
+  });
+}
+
+export function useCreateMarkerCategory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: MarkerCategoryCreate) =>
+      api.post<MarkerCategoryRead>("/api/marker-categories", payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.markerCategories });
+    },
+  });
+}
+
+export function useUpdateMarkerCategory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: MarkerCategoryUpdate }) =>
+      api.patch<MarkerCategoryRead>(`/api/marker-categories/${id}`, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.markerCategories });
+      // A color edit triggers a server-side bulk update of marker.color, so
+      // invalidate every markers list too.
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "video" && q.queryKey[2] === "markers" });
+    },
+  });
+}
+
+export function useDeleteMarkerCategory() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/marker-categories/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.markerCategories });
+    },
+  });
+}
+
 /**
  * Live job-status feed via SSE. Updates the same query cache as
  * ``useVideoJobs`` so consumers don't have to know which transport they're on.
@@ -309,4 +363,89 @@ export function useJobsLive(
       es.close();
     };
   }, [videoId, enabled, qc]);
+}
+
+/**
+ * Live job-status feed for *every* video in an incident, multiplexed over a
+ * single EventSource. Browsers cap concurrent SSE connections at ~6 per
+ * origin, so opening one per video stalls the UI past ~5 videos. This hook
+ * is the incident-scoped fix: open one stream, fan its snapshots out into the
+ * same per-video query caches that ``useJobsLive`` writes.
+ */
+export function useIncidentJobsLive(
+  incidentId: string,
+  options?: { enabled?: boolean }
+) {
+  const qc = useQueryClient();
+  const enabled = options?.enabled !== false && Boolean(incidentId);
+
+  useEffect(() => {
+    if (!enabled || typeof window === "undefined") return;
+    const url = `/api/incidents/${incidentId}/jobs/stream`;
+    const es = new EventSource(url);
+
+    const onSnapshot = (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as {
+          videos: Record<string, JobRead[]>;
+        };
+        for (const [videoId, jobs] of Object.entries(data.videos ?? {})) {
+          (qc as QueryClient).setQueryData<JobRead[]>(
+            ["video", videoId, "jobs"],
+            jobs
+          );
+        }
+      } catch {
+        /* swallow malformed events */
+      }
+    };
+    es.addEventListener("snapshot", onSnapshot as EventListener);
+
+    return () => {
+      es.removeEventListener("snapshot", onSnapshot as EventListener);
+      es.close();
+    };
+  }, [incidentId, enabled, qc]);
+}
+
+// ---------------------------------------------------------------------------
+// Proxy storage / nuke / regenerate (Settings → "Nuke all proxies" button)
+// ---------------------------------------------------------------------------
+
+export function useProxyStorageStats() {
+  return useQuery({
+    queryKey: k.proxyStorage,
+    queryFn: () => api.get<ProxyStorageStats>("/api/_diag/storage"),
+    staleTime: 5_000,
+  });
+}
+
+export function useNukeAllProxies() {
+  const qc = useQueryClient();
+  return useMutation<ProxyNukeResult, Error, void>({
+    mutationFn: () => api.del<ProxyNukeResult>("/api/_diag/proxies"),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.proxyStorage });
+      qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "video" && q.queryKey[2] === "jobs" });
+      qc.invalidateQueries({ queryKey: k.incidents });
+    },
+  });
+}
+
+export function useRegenerateProxy(videoId: string) {
+  const qc = useQueryClient();
+  return useMutation<JobRead, Error, { force?: boolean } | void>({
+    mutationFn: async (opts) => {
+      const force = opts && "force" in opts ? opts.force : false;
+      const url = force
+        ? `/api/_diag/videos/${videoId}/proxy/regenerate?force=true`
+        : `/api/_diag/videos/${videoId}/proxy/regenerate`;
+      const res = await api.post<{ job: JobRead }>(url);
+      return res.job;
+    },
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.jobs(videoId) });
+      qc.invalidateQueries({ queryKey: k.proxyStorage });
+    },
+  });
 }

@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Install the host-side proxy worker as a launchd LaunchAgent so it starts at
+# login and restarts on crash. Idempotent — safe to re-run after the script
+# changes.
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+DATA_ROOT="${DATA_ROOT:-$REPO_ROOT/data}"
+PLIST_NAME="com.sasha.proxy-worker.plist"
+TEMPLATE="$REPO_ROOT/scripts/$PLIST_NAME.template"
+DEST_DIR="$HOME/Library/LaunchAgents"
+DEST="$DEST_DIR/$PLIST_NAME"
+
+if [[ ! -f "$TEMPLATE" ]]; then
+  echo "Template not found: $TEMPLATE" >&2
+  exit 1
+fi
+
+if ! command -v ffmpeg >/dev/null; then
+  echo "ffmpeg not on PATH. Install first: brew install ffmpeg" >&2
+  exit 1
+fi
+
+mkdir -p "$DEST_DIR"
+mkdir -p "$DATA_ROOT/logs"
+
+# Unload the previous version (if any) before overwriting the plist.
+if launchctl list | grep -q "com.sasha.proxy-worker"; then
+  echo "Unloading existing launchd job..."
+  launchctl unload "$DEST" 2>/dev/null || true
+fi
+
+# | as sed delimiter since paths contain /.
+sed -e "s|{{REPO_ROOT}}|$REPO_ROOT|g" \
+    -e "s|{{DATA_ROOT}}|$DATA_ROOT|g" \
+    "$TEMPLATE" > "$DEST"
+
+chmod +x "$REPO_ROOT/scripts/proxy_worker_host.py"
+
+launchctl load "$DEST"
+
+cat <<EOF
+
+Installed: $DEST
+Worker is now running in the background (and at every login).
+
+Logs:
+  $DATA_ROOT/logs/proxy-worker-host.out.log
+  $DATA_ROOT/logs/proxy-worker-host.err.log
+
+Inspect:
+  launchctl list | grep com.sasha.proxy-worker
+  tail -f "$DATA_ROOT/logs/proxy-worker-host.out.log"
+
+Reminder: set PROXY_MAX_CONCURRENCY=0 in .env and restart the worker
+container so it doesn't race this process for proxy jobs.
+
+Remove with: make uninstall-proxy-launchd
+EOF

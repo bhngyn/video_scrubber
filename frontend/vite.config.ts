@@ -18,8 +18,8 @@ export default defineConfig({
     strictPort: true,
     // We're behind nginx; Vite needs to know its public origin so HMR works.
     hmr: {
-      // Connect from the browser back to nginx on :80, which proxies HMR.
-      clientPort: 80,
+      // Connect from the browser back to nginx on :666, which proxies HMR.
+      clientPort: 666,
     },
     watch: {
       // Bind-mounted volumes from host don't always emit fs events on macOS;

@@ -1,45 +1,88 @@
 /**
- * Left rail markers panel: tabs (All / Points / Segments), search, list.
- * Click a row to seek + select. Double-click to focus the edit form.
+ * Left rail markers panel: tabs (All / Points / Segments), category chip
+ * filter, search, list, footer with shortcut hint and the "promote audio
+ * spikes to markers" bulk action.
+ *
+ * Click a row to seek + select. Filters are panel-local — they don't change
+ * what's drawn on the timeline.
  */
-import { useState } from "react";
-import { Tag } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Tag, AudioWaveform } from "lucide-react";
 
 import { cn } from "@/lib/cn";
-import { paletteEntryFor, type MarkerRead } from "@/lib/types";
+import { useMarkerCategories } from "@/lib/queries";
+import { resolveCategory, type MarkerRead } from "@/lib/types";
 import { formatFrameLabel, formatTimecode } from "@/util/frames";
 import { useMarkerSelection } from "@/store/markers";
 import { usePlayhead } from "@/store/playhead";
 
 interface MarkersPanelProps {
   markers: MarkerRead[];
+  spikeCount: number;
+  onAddMarkersFromSpikes: () => void;
 }
 
-export function MarkersPanel({ markers }: MarkersPanelProps) {
+export function MarkersPanel({
+  markers,
+  spikeCount,
+  onAddMarkersFromSpikes,
+}: MarkersPanelProps) {
+  const { data: categories = [] } = useMarkerCategories();
+  const allSlugs = useMemo(() => categories.map((c) => c.slug), [categories]);
   const [tab, setTab] = useState<"all" | "point" | "segment">("all");
   const [q, setQ] = useState("");
+  const [enabledCats, setEnabledCats] = useState<Set<string> | null>(null);
+
+  // Initialise / extend the filter set as new categories appear.
+  useEffect(() => {
+    setEnabledCats((prev) => {
+      if (prev == null) return new Set(allSlugs);
+      const next = new Set(prev);
+      for (const s of allSlugs) next.add(s);
+      return next;
+    });
+  }, [allSlugs]);
+
+  const enabled = enabledCats ?? new Set(allSlugs);
   const selectedId = useMarkerSelection((s) => s.selectedId);
   const setSelected = useMarkerSelection((s) => s.setSelected);
 
-  const filtered = markers.filter((m) => {
-    if (tab === "point" && m.kind !== "point") return false;
-    if (tab === "segment" && m.kind !== "segment") return false;
-    if (q) {
-      const needle = q.toLowerCase();
-      if (
-        !m.label.toLowerCase().includes(needle) &&
-        !m.description.toLowerCase().includes(needle)
-      )
-        return false;
-    }
-    return true;
-  });
+  const filtered = useMemo(
+    () =>
+      markers.filter((m) => {
+        if (tab === "point" && m.kind !== "point") return false;
+        if (tab === "segment" && m.kind !== "segment") return false;
+        if (!enabled.has(m.category)) return false;
+        if (q) {
+          const needle = q.toLowerCase();
+          if (
+            !m.label.toLowerCase().includes(needle) &&
+            !m.description.toLowerCase().includes(needle)
+          )
+            return false;
+        }
+        return true;
+      }),
+    [markers, tab, q, enabled],
+  );
 
   const counts = {
     all: markers.length,
     point: markers.filter((m) => m.kind === "point").length,
     segment: markers.filter((m) => m.kind === "segment").length,
   };
+
+  const allCatsOn = enabled.size === allSlugs.length;
+  const toggleCat = (cat: string) => {
+    setEnabledCats((prev) => {
+      const base = prev ?? new Set(allSlugs);
+      const next = new Set(base);
+      if (next.has(cat)) next.delete(cat);
+      else next.add(cat);
+      return next;
+    });
+  };
+  const resetCats = () => setEnabledCats(new Set(allSlugs));
 
   return (
     <aside className="w-[260px] border-r border-border bg-panel flex flex-col">
@@ -48,6 +91,34 @@ export function MarkersPanel({ markers }: MarkersPanelProps) {
           <Tab label={`All ${counts.all}`} active={tab === "all"} onClick={() => setTab("all")} />
           <Tab label={`Points ${counts.point}`} active={tab === "point"} onClick={() => setTab("point")} />
           <Tab label={`Segments ${counts.segment}`} active={tab === "segment"} onClick={() => setTab("segment")} />
+        </div>
+        <div className="flex items-center gap-1 mb-2 flex-wrap" role="group" aria-label="Category filter">
+          {categories.map((p) => {
+            const on = enabled.has(p.slug);
+            return (
+              <button
+                key={p.slug}
+                type="button"
+                onClick={() => toggleCat(p.slug)}
+                title={`${p.label}${on ? "" : " (hidden)"}`}
+                className={cn(
+                  "w-4 h-4 rounded-full transition-opacity border",
+                  on ? "opacity-100 border-transparent" : "opacity-30 border-ink-tertiary",
+                )}
+                style={{ background: p.color }}
+                aria-pressed={on}
+              />
+            );
+          })}
+          {!allCatsOn && (
+            <button
+              type="button"
+              onClick={resetCats}
+              className="ml-auto text-[10px] text-ink-tertiary hover:text-ink-primary"
+            >
+              reset
+            </button>
+          )}
         </div>
         <input
           type="search"
@@ -68,7 +139,7 @@ export function MarkersPanel({ markers }: MarkersPanelProps) {
         )}
         <ul>
           {filtered.map((m) => {
-            const palette = paletteEntryFor(m.category);
+            const palette = resolveCategory(m.category, categories);
             const selected = selectedId === m.id;
             return (
               <li key={m.id}>
@@ -115,9 +186,23 @@ export function MarkersPanel({ markers }: MarkersPanelProps) {
         </ul>
       </div>
 
+      {spikeCount > 0 && (
+        <div className="px-3 py-2 border-t border-border">
+          <button
+            type="button"
+            onClick={onAddMarkersFromSpikes}
+            className="w-full inline-flex items-center justify-center gap-1.5 px-2 py-1.5 rounded border border-border hover:border-[#46a758] hover:bg-[rgba(70,167,88,0.08)] text-xs text-ink-secondary hover:text-ink-primary transition-colors"
+            title="Create one green segment marker per detected audio spike"
+          >
+            <AudioWaveform size={12} />
+            Add {spikeCount} {spikeCount === 1 ? "marker" : "markers"} from spikes
+          </button>
+        </div>
+      )}
+
       <div className="px-3 py-2 border-t border-border text-xs text-ink-tertiary flex items-center gap-1">
         <Tag size={10} />
-        <span>M = point · I/O = segment · Del = remove</span>
+        <span>M point · I/O segment · N/P next/prev · ?</span>
       </div>
     </aside>
   );

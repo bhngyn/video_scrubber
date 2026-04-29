@@ -91,7 +91,10 @@ export function useWaveform(
 }
 
 export function proxyUrl(incidentId: string, videoId: string): string {
-  return derivedUrl(incidentId, videoId, "proxy.mp4");
+  // Always served from /proxy-data/, which nginx aliases at the proxy mount.
+  // When PROXY_DATA_ROOT is unset that resolves to the same host dir as /data;
+  // when set, it points at the external drive. Either way the URL is stable.
+  return `/proxy-data/incidents/${incidentId}/derived/${videoId}/proxy.mp4`;
 }
 
 export interface MotionData {

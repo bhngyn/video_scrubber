@@ -23,7 +23,7 @@ Four containers, orchestrated by `docker compose`:
 
 - **nginx** — serves the frontend build and media files (range requests, caching). The video element fetches proxies directly from nginx, not through the backend.
 - **backend** — FastAPI. Only the API. No file serving, no ffmpeg.
-- **worker** — Python container with ffmpeg installed. Pulls jobs from the database, runs ingest pipeline. Internal concurrency via asyncio semaphore (default `min(CPU_COUNT // 2, 3)`, env-configurable).
+- **worker** — Python container with ffmpeg installed. Pulls jobs from the database, runs ingest pipeline. Two pools: an *analysis* pool (waveforms / thumbs / motion / hash / probe; default `min(CPU_COUNT // 2, 3)`, env `WORKER_MAX_CONCURRENCY`) and a dedicated *proxy* pool (default 1, env `PROXY_MAX_CONCURRENCY`). The split keeps the proxy job — which gates playback — from sitting behind analysis jobs for a CPU slot.
 - **frontend** — built by Vite, served by nginx. React + TypeScript.
 
 SQLite lives in `./data/incidents.db`. No separate database container. The backend and worker both open it; SQLite's WAL mode handles the concurrency.
@@ -82,9 +82,9 @@ The frontend reads job status per-video and progressively reveals features. Don'
 
 ```
 ffmpeg -i <original> \
-  -c:v libx264 -profile:v main -preset fast \
+  -c:v libx264 -profile:v main -preset $PROXY_X264_PRESET \
   -crf 23 -g 1 -keyint_min 1 \
-  -vf "scale='min(1280,iw)':'min(720,ih)':force_original_aspect_ratio=decrease" \
+  -vf "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2" \
   -c:a aac -b:a 128k \
   -vsync cfr \
   -movflags +faststart \
@@ -92,6 +92,42 @@ ffmpeg -i <original> \
 ```
 
 `-vsync cfr` handles VFR sources (some body cams) by converting to constant framerate. Without it, frame-accurate seeking drifts.
+
+`PROXY_X264_PRESET` defaults to `veryfast` (~1.5–2× faster than `fast` at the same CRF). All other flags are load-bearing: `-g 1 -keyint_min 1` (all-intra) makes every frame a keyframe so seeking via `requestVideoFrameCallback` is frame-accurate; the scale filter caps at 720p with `force_divisible_by=2` so libx264 / yuv420p (which requires even dimensions) doesn't reject odd-aspect sources; `+faststart` puts the moov atom at the front so HTTP range requests work. Don't change those without a chat first. The preset is the only safe knob; bumping it to `superfast` or `ultrafast` trades file size for encode speed but doesn't affect frame fidelity.
+
+### Hardware acceleration on macOS (optional)
+
+The container's libx264 path works everywhere but can't reach Apple's Media Engine — Docker Desktop runs containers in a Linux VM with no access to `videotoolbox`. For Apple Silicon hosts, an **optional** host-side proxy worker runs natively on the Mac and uses `h264_videotoolbox` for ~5–8× faster proxy encodes. Everything else (hash / probe / waveform / thumbs / motion) stays in the container.
+
+Two-process design: the container's analysis pool keeps doing all non-proxy work; a stdlib-only Python script (`scripts/proxy_worker_host.py`) polls the same SQLite DB and claims only `kind='proxy'` jobs. Path translation is automatic — the host worker rewrites stored `/data/...` paths through `DATA_ROOT`.
+
+To enable:
+
+1. `brew install ffmpeg` on the host.
+2. Set `PROXY_MAX_CONCURRENCY=0` in `.env` and run `docker compose up -d worker` (NOT `restart` — `restart` doesn't re-read `.env`) so the in-container proxy pool is empty. Otherwise both processes race to claim the same proxy jobs. Note that any new env var also has to be wired through the worker's `environment:` block in `docker-compose.yml` to reach the container.
+3. Either `make proxy-worker` (foreground; like `docker compose up`'s vibe) or `make install-proxy-launchd` (background, runs at login, restarts on crash). `make uninstall-proxy-launchd` reverses the launchd install.
+
+To disable: `make uninstall-proxy-launchd` (if installed), unset `PROXY_MAX_CONCURRENCY` in `.env`, restart the worker container. The container's libx264 path takes over with zero code changes.
+
+The host worker is **strictly optional**. It is not required for the app to function — colleagues on Linux, on Intel Macs, or who just don't want to install ffmpeg can ignore it entirely. The container path remains the default, working setup.
+
+The host worker speaks raw SQL against `processing_jobs` and `videos`; if those columns change, `scripts/proxy_worker_host.py` needs the matching update. The schema is the source of truth; the script is the dependent.
+
+### Videotoolbox ffmpeg recipe (host worker only)
+
+```
+ffmpeg -i <original> \
+  -c:v h264_videotoolbox -profile:v main \
+  -q:v $PROXY_VT_QUALITY -allow_sw 1 \
+  -g 1 -keyint_min 1 \
+  -vf "scale=w='min(1280,iw)':h='min(720,ih)':force_original_aspect_ratio=decrease:force_divisible_by=2" \
+  -c:a aac -b:a 128k \
+  -vsync cfr \
+  -movflags +faststart \
+  <derived>/proxy.mp4
+```
+
+videotoolbox uses a quality scale (1–100, higher is better) instead of CRF; `PROXY_VT_QUALITY=60` is roughly comparable to libx264 CRF 23 at 720p. `-allow_sw 1` lets ffmpeg fall back to videotoolbox's software path if the hardware encoder is unavailable (e.g., inside a Mac VM); better than failing the job. All other flags match the libx264 recipe so the resulting proxy is interchangeable from the player's perspective.
 
 ### Waveform peaks format
 
@@ -103,17 +139,31 @@ React + TypeScript + Vite. The timeline component is the heart of the app.
 
 ### Timeline rendering
 
-The current renderer is **hand-rolled 2D canvas**, two stacked layers in
-`frontend/src/timeline/Timeline.tsx`:
+The renderer in `frontend/src/timeline/Timeline.tsx` is **WebGL via PixiJS
+v8**. Single `Application` with two child `Container`s:
 
-- *static layer* — ruler + thumbs + waveform + motion + markers; redraws only
-  on viewport / asset / marker / size change.
-- *overlay layer* — playhead; redraws every animation frame from the Zustand
-  store directly, so React never re-renders to move the playhead.
+- *static layer* — ruler + thumbs + waveform + motion + markers. Retained
+  scene graph; rebuilt only on viewport / marker / selection / size / asset /
+  tier change.
+- *overlay layer* — single `Graphics` for the playhead. Pixi's `app.ticker`
+  reads `usePlayhead.getState()` and `useViewport.getState()` directly each
+  frame and updates `.x` / `.visible`. No React re-render, no Zustand
+  subscription on the hot path.
 
-WebGL/PixiJS is **the planned upgrade path**, not the current state — see
-[Outstanding work](#outstanding-work). The principles below remain load-bearing
-either way:
+DPR via `autoDensity: true` + `resolution: devicePixelRatio`. App
+construction is deferred until the first non-zero `ResizeObserver` callback
+(Safari throws on 0×0 contexts). `visibilitychange` toggles
+`app.ticker.stop()` / `start()` so an idle tab doesn't burn battery. Marker
+colors are converted from hex strings to numeric tints via `hexToNum` (Pixi
+v8 dropped string-tint support). Ruler tick labels live in an HTML overlay
+`<div>` instead of `BitmapText` to dodge font-rebuild jank on tier swap.
+
+Renderer-agnostic logic lives under `frontend/src/timeline/shared/` (lane
+geometry, tier picker, ruler math, hit-test, input wiring, color helpers).
+Vitest covers `tiers.test.ts`, `hitTest.test.ts`, `ruler.test.ts`,
+`util/frames.test.ts`, `util/waveform.test.ts` — all renderer-agnostic.
+
+Principles that govern this renderer (and any future replacement):
 
 - **Decouple playhead from React.** Playhead position lives in a Zustand store
   read directly by the renderer each frame. React re-renders only when
@@ -121,9 +171,9 @@ either way:
 - **Virtualize aggressively.** Render only what's in the viewport at the
   current zoom level.
 - **Multi-resolution data.** `pickThumbsTier` / `pickWaveformTier` in
-  `Timeline.tsx` swap between `1s ↔ 5f` thumbs and `1s ↔ 100ms ↔ 10ms`
-  waveforms based on `framesPerPixel`. The adjacent finer tier is always
-  preloaded so swap is flicker-free.
+  `frontend/src/timeline/shared/tiers.ts` swap between `1s ↔ 5f` thumbs and
+  `1s ↔ 100ms ↔ 10ms` waveforms based on `framesPerPixel`. The adjacent finer
+  tier is always preloaded so swap is flicker-free.
 
 ### Player
 
@@ -141,6 +191,7 @@ either way:
 - **Server state**: TanStack Query against the FastAPI backend.
 - **Client state**: Zustand. Playhead, zoom, selection, hover state. Keep stores small and focused.
 - **Don't put playhead in Query or React state.** It moves at 60Hz.
+- **One SSE per page, not per row.** The incident detail page mounts `useIncidentJobsLive(incidentId)` once at the `IngestPanel` level. The single-video review page mounts `useJobsLive(videoId)`. Don't open a per-row EventSource — browsers cap concurrent SSE connections at ~6 per origin, so any list-of-N pattern hits a hard ceiling. Both hooks write into the same `["video", videoId, "jobs"]` query cache, so downstream components (`VideoRow`, `IngestStrip`) are transport-agnostic.
 
 ## Backend
 
@@ -162,7 +213,12 @@ REST, resource-oriented. All endpoints under `/api/`.
 - `GET/POST/PATCH/DELETE /incidents/{id}/sync-groups` and `/sync-groups/{id}`; member CRUD at `/sync-groups/{id}/members` and `/sync-members/{id}`
 - `GET /incidents/{id}/export.xml` — Premiere XML download
 
-Status updates use Server-Sent Events at `GET /videos/{id}/jobs/stream` so the frontend doesn't poll. The handler polls the DB at 250 ms while at least one client is connected; heartbeats every 15 s.
+Status updates use Server-Sent Events. Two variants:
+
+- `GET /videos/{id}/jobs/stream` — single-video stream, used by the video review page.
+- `GET /incidents/{id}/jobs/stream` — multiplexed stream covering every video in the incident. Snapshot payload shape: `{"videos": {"<video_id>": [jobs...], ...}}`, including only videos whose digest changed since the last tick (full snapshot on first tick; videos that disappear emit `[]` so the client cache can drop them). Used by the incident detail / ingest page so we don't open one EventSource per video and trip the browser's ~6 per-origin EventSource cap once an incident has many videos.
+
+Both handlers poll the DB at 250 ms while at least one client is connected; heartbeats every 15 s. Frontend cache shape is identical (`["video", videoId, "jobs"]`), so consumers don't care which transport populated it.
 
 A **diagnostic API** lives under `/api/_diag/*` (gated by `ENABLE_DIAGNOSTICS`, default on). Endpoints worth knowing about: `health/full`, `config`, `jobs` (filterable + log tail per job), `jobs/{id}/requeue` (mutating; resets `failed`/`processing` jobs to `pending`), `videos/{id}/files` (expected vs. actual derived assets on disk), `sse/recent`, `incidents/{id}/export-preview` (XML without download). Treat these as load-bearing for debugging the running stack — they exist precisely so we don't write ad-hoc scripts.
 
@@ -191,30 +247,27 @@ Test fixtures live in `tests/fixtures/`. The user will provide a set of test vid
 
 ## Phase plan
 
-Phases 1–5 from the original roadmap are implemented. The one explicit
-deferral is the WebGL port from phase 3c — see [Outstanding work](#outstanding-work)
-below.
+All phases from the original roadmap ship. The WebGL port from phase 3c is
+the live renderer; the prior 2D-canvas path has been removed.
 
 - ✅ **Phase 1**: Docker scaffold (four containers), incident CRUD, list + detail UI.
 - ✅ **Phase 2**: Ingest pipeline — upload + dev path-ingest, hash, probe, all derived assets, worker with bounded concurrency, job-status SSE.
-- ✅ **Phase 3a**: Player (HTML5 `<video>` + `requestVideoFrameCallback`), 2D-canvas timeline (ruler / thumbs / waveform / playhead), J/K/L transport.
+- ✅ **Phase 3a**: Player (HTML5 `<video>` + `requestVideoFrameCallback`), J/K/L transport.
 - ✅ **Phase 3b**: Point and segment markers, side panel, edit panel, keyboard shortcuts.
-- ✅ **Phase 3c (partial)**: Motion lane, multi-resolution thumb / waveform tier swap. **WebGL port deferred.**
+- ✅ **Phase 3c**: Motion lane, multi-resolution thumb / waveform tier swap, **WebGL/PixiJS timeline renderer**.
 - ✅ **Phase 4**: Multi-video sync mechanics — `SyncGroup` / `SyncMember`, per-lane `offset_frames`, shared playhead. (User-side validation deferred until purpose-built sync test data exists.)
 - ✅ **Phase 5**: Premiere XML export — typed-dataclass FCP7 generator, golden-file test, host-path rewrite via `HOST_DATA_ROOT` so Premiere finds the originals.
+- ✅ **UI revision**: Per-video marker summary on the incident detail page (`MarkerSummary` mini-strip + counts + category swatches; click-to-seek deep-links via `?seek=` / `?marker=`).
+- ✅ **Bulk test-video ingest**: `frontend/src/components/TestVideoBrowser.tsx` renders the recursive `/test-videos` listing as a folder tree (groups by `relative_path` prefix on the client; the backend already recurses via `rglob`). Per-folder tri-state checkbox, top-level "Select all unadded", and a bulk-register runner that fires `from-path` POSTs with bounded concurrency (4 in flight) — needed because investigators dropping ≥10 evidence clips into an incident shouldn't have to click Register N times. Pairs with the incident-scoped SSE above; the per-row stream pattern would have ceilinged the ingest UI at ~5 videos.
 
 ## Outstanding work
 
-- **WebGL/PixiJS port of the timeline** (originally phase 3c). The current
-  renderer is hand-rolled 2D canvas across two stacked layers (a static
-  layer for ruler + thumbs + waveform + motion + markers, an overlay layer
-  that redraws the playhead at 60 Hz). It's adequate for the fixtures we have
-  but will get jittery on long timelines once markers + multiple lanes pile up.
-  Notes for the port:
-  - Re-use the lane heights and tier-swap logic from `frontend/src/timeline/Timeline.tsx`; only the draw paths change.
-  - Keep the ref-based playhead store; never put the playhead in React state or TanStack Query.
-  - Build behind a feature flag and ship A/B against the existing 2D canvas before deleting the old code.
-  - The Vitest suite for `waveform.ts` and `frames.ts` is renderer-agnostic; both must continue to pass.
+- **Mesh-based waveform geometry (deferred performance upgrade).** The
+  current waveform path uses `Graphics.rect` per pixel column — Pixi v8
+  batches them into one drawcall, which is fine in practice. If the 10 ms
+  tier measurably janks on a long fixture, swap to a custom `Mesh` with a
+  `Float32Array` vertex buffer of length `width × 4`, updated via
+  `buffer.update()` on viewport change.
 
 Other deferred items called out in the plan but not blocking the MVP:
 
@@ -245,6 +298,13 @@ docker compose exec frontend npm run test
 make diag-health                       # /api/_diag/health/full | jq
 make diag-jobs                         # 20 most recent jobs
 make logs-worker                       # JSON logs, pipe through jq
+
+# Optional: host-side videotoolbox proxy worker (Apple Silicon).
+# Pair with PROXY_MAX_CONCURRENCY=0 in .env so the container's proxy pool
+# stays empty. See "Hardware acceleration on macOS" above.
+make proxy-worker                      # foreground; Ctrl-C to stop
+make install-proxy-launchd             # background; starts at login
+make uninstall-proxy-launchd           # remove the launchd job
 ```
 
 `.env` is required (copy from `.env.example`). Two paths to set:

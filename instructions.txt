@@ -1,0 +1,388 @@
+Sasha — quick setup notes
+=========================
+
+This file walks you through:
+
+  1. Where to put video files so Sasha can ingest them.
+  2. How to enable the optional Apple Silicon proxy speedup
+     ("hybrid host worker"), and how to back out if you change your mind.
+
+If you want the long, reference-level write-up, see CLAUDE.md. This file is
+the literal-step-by-step version. Every place you see lines starting with
+"$" they are commands you type into a Terminal window.
+
+Before you start, open Terminal (Applications → Utilities → Terminal, or
+press Cmd-Space and type "Terminal"). Then change into the Sasha project
+folder. On this machine that's:
+
+    $ cd /Users/brian/Documents/sasha
+
+If you've moved Sasha somewhere else, replace that path with wherever you
+keep it. From here on, every command in this file assumes you're in that
+folder.
+
+
+1. Where to put video files
+---------------------------
+
+You have two options. Pick whichever fits the moment.
+
+OPTION A — Upload through the browser
+.....................................
+
+  This is the simplest option. Use it for clips that aren't already on
+  disk in a convenient place, or when you're just trying things out.
+
+  Step 1.  Make sure Sasha is running. From the project folder:
+
+               $ docker compose up -d
+
+           (The "-d" runs it in the background. If it's already running,
+           this is a no-op.)
+
+  Step 2.  Open Sasha in your browser:
+
+               http://localhost:666
+
+           (Port 666 is set in docker-compose.yml under the nginx service.
+           If you ever change it there, use whatever you set instead.)
+
+  Step 3.  Click on an incident, or use "New incident" to make one.
+           You'll land on the incident page.
+
+  Step 4.  At the top of the incident page is a panel labeled "Drop
+           video files here, or click Browse". Either drag-drop a video
+           onto it, or click the "Browse" button and pick the file.
+
+  Step 5.  The progress will show "Uploading…" while the file copies
+           into Sasha's data directory. After the upload finishes, the
+           ingest pipeline starts on its own — hash, then probe, then
+           proxy, then waveforms / thumbnails / motion analysis. The
+           video appears in the "Videos in this incident" list with a
+           live progress indicator.
+
+OPTION B — Drop the file in a watched folder, then "Register" in the UI
+.......................................................................
+
+  Use this when the file is large (multi-GB body-cam footage), already
+  sitting on disk somewhere convenient, or when you don't want to push
+  it through the browser. This route doesn't copy the file — it
+  hardlinks it.
+
+  Step 1.  Find out which folder Sasha watches. Open .env in a text
+           editor — the simplest way is to let macOS open it in TextEdit:
+
+               $ open -e .env
+
+           Look for the line that starts with TEST_VIDEOS_DIR. On this
+           machine it currently reads:
+
+               TEST_VIDEOS_DIR="/Users/brian/Documents/sasha/test videos"
+
+           That's the folder Sasha is watching. You can change it to any
+           folder on your Mac if you want — just save the file and then
+           recreate the worker container so it picks up the new path:
+
+               $ docker compose up -d worker
+
+           Important: use "up -d", not "restart". `docker compose restart`
+           reuses the existing container as-is and does NOT re-read .env;
+           `docker compose up -d` checks whether the config has changed
+           and recreates only the affected containers. Whenever you edit
+           .env, use "up -d", not "restart".
+
+           Close TextEdit when you're done.
+
+  Step 2.  Copy or move your video file into that folder. Subfolders
+           inside it are fine; Sasha walks the whole tree. For example:
+
+               $ cp ~/Downloads/bodycam_2024-12-01.mp4 \
+                    "/Users/brian/Documents/sasha/test videos/"
+
+           (The quotes around the path are needed because the folder
+           name contains a space.)
+
+  Step 3.  Open the incident page in your browser as in Option A. Below
+           the upload box you'll see a panel labeled "From /test-videos".
+           It lists every file Sasha sees in the watched folder, with a
+           small "Register" button on the right of each row.
+
+  Step 4.  Click "Register" next to the file you just dropped in. The
+           button changes to "Added", and the video appears in the
+           "Videos in this incident" list. The same ingest pipeline
+           runs from there.
+
+WHAT NOT TO DO
+..............
+
+  Don't drop video files directly into ./data/incidents/<id>/originals/.
+  That folder is managed by the backend — files placed there manually
+  won't get a database row, won't be hashed, and won't appear anywhere
+  in the UI. Always go through one of the two options above.
+
+  Originals are evidence. Sasha never modifies, renames, or moves them
+  after ingest. Hashing happens before anything else, and if hashing
+  fails the file is rejected. This is intentional.
+
+
+2. Hybrid host proxy worker (Apple Silicon speedup)
+---------------------------------------------------
+
+WHAT THIS IS, IN PLAIN ENGLISH
+
+  When Sasha ingests a video, the slowest single step is generating
+  the "proxy" — the H.264 file the player streams when you scrub
+  through the timeline. By default that work happens inside Docker,
+  using the CPU. On an M-series Mac there's a much faster path through
+  the Mac's hardware video encoder (videotoolbox, the Media Engine),
+  but Docker can't reach it.
+
+  This optional setup runs a tiny extra Python process on the Mac
+  itself that handles only the proxy job. Everything else (hashing,
+  probing, waveforms, thumbnails, motion analysis) stays inside Docker
+  exactly as before. The two share the same database via the
+  bind-mounted data directory, and a "kind filter" in the claim query
+  keeps them from stepping on each other.
+
+  Typical speedup: 5–8× on proxy generation. For a 10-minute body-cam
+  clip, that's roughly the difference between waiting two minutes and
+  waiting fifteen seconds.
+
+  This setup is OPTIONAL. If you skip the rest of this section, Sasha
+  works fine; proxy generation just stays inside Docker. Don't enable
+  it unless you're on an Apple Silicon Mac (M1/M2/M3/M4) and want the
+  speedup.
+
+SETUP — STEP BY STEP
+
+  Step 1.  Install ffmpeg on your Mac (separate from the one in
+           Docker — the host needs its own).
+
+               $ brew install ffmpeg
+
+           If you don't have Homebrew yet, install it first from
+           https://brew.sh, then run the command above.
+
+  Step 2.  Verify ffmpeg has the videotoolbox encoder built in:
+
+               $ ffmpeg -hide_banner -encoders | grep videotoolbox
+
+           You should see at least this line in the output:
+
+                V....D h264_videotoolbox    VideoToolbox H.264 Encoder ...
+
+           If the command prints nothing, your Homebrew ffmpeg is
+           somehow missing videotoolbox — reinstall with
+           `brew reinstall ffmpeg` and try again.
+
+  Step 3.  Tell Docker's worker to stop generating proxies. We do this
+           by adding one line to .env. Open it in TextEdit:
+
+               $ open -e .env
+
+           A TextEdit window opens. Scroll to the bottom and add this
+           line on its own (anywhere in the file works; the bottom is
+           tidiest):
+
+               PROXY_MAX_CONCURRENCY=0
+
+           Then save (Cmd-S) and close TextEdit.
+
+           Why this matters: without it, both the Docker worker and
+           your new host worker would race to claim the same proxy
+           jobs. Setting it to 0 tells the Docker worker "leave proxy
+           jobs alone, somebody else is handling them."
+
+           For reference, before your edit the bottom of .env probably
+           looks like this:
+
+               LOG_LEVEL=INFO
+               HOST_DATA_ROOT="/Users/brian/Documents/sasha/data"
+
+           After your edit it should look like:
+
+               LOG_LEVEL=INFO
+               HOST_DATA_ROOT="/Users/brian/Documents/sasha/data"
+               PROXY_MAX_CONCURRENCY=0
+
+  Step 4.  Recreate the worker container so it sees the new setting:
+
+               $ docker compose up -d worker
+
+           IMPORTANT: this is "up -d", not "restart". `docker compose
+           restart` reuses the existing container as-is and does NOT
+           re-read .env, so your new line wouldn't take effect.
+           `docker compose up -d` notices the config changed and
+           recreates the container with the new value. Use this any
+           time you edit .env.
+
+           You should see output like:
+
+               Container sasha-worker  Recreated
+               Container sasha-worker  Starting
+               Container sasha-worker  Started
+
+           The word "Recreated" is the signal that the container was
+           rebuilt with new config. If you instead see "Running" with
+           no "Recreated", compose didn't notice a config change —
+           double-check the .env edit.
+
+           Verify the new value took effect:
+
+               $ docker compose logs worker --tail 5 | grep worker_loops_starting
+
+           You should see a line that contains:
+
+               "analysis":3,"proxy":0
+
+           The "proxy":0 part is what you're checking — it confirms
+           the Docker worker is no longer trying to do proxy jobs.
+
+  Step 5.  Choose how to run the host worker. You have two options;
+           pick one (you can switch later).
+
+           OPTION 5a — FOREGROUND (simplest, see logs in your terminal)
+
+           From the project folder:
+
+               $ make proxy-worker
+
+           The worker prints its config and then waits:
+
+               [host-proxy] worker_id=host/Brians-MacBook-Air-2.local/12345
+               [host-proxy] data_root=/Users/brian/Documents/sasha/data
+               [host-proxy] db_path=/Users/brian/Documents/sasha/data/incidents.db
+               [host-proxy] vt_quality=60
+               [host-proxy] idle, waiting for proxy jobs
+
+           Leave that terminal window open while you use Sasha. When
+           you ingest a video, you'll see lines like:
+
+               [host-proxy] job 17: video=abc-123 src=/data/...
+               [host-proxy] job 17 ready (3.2s)
+
+           To stop the worker, press Ctrl-C in that terminal. To start
+           it again later, just re-run `make proxy-worker`.
+
+           OPTION 5b — BACKGROUND (set-and-forget; starts at login,
+                                    restarts on crash)
+
+           From the project folder:
+
+               $ make install-proxy-launchd
+
+           The script installs a small file under
+           ~/Library/LaunchAgents/com.sasha.proxy-worker.plist and
+           starts the worker immediately. There's no terminal window
+           for it — it runs invisibly in the background. macOS will
+           also start it automatically every time you log in, and
+           restart it if it crashes.
+
+           Logs are written to:
+
+               data/logs/proxy-worker-host.out.log
+               data/logs/proxy-worker-host.err.log
+
+           To watch them live in another terminal:
+
+               $ tail -f data/logs/proxy-worker-host.out.log
+
+           To check that it's running:
+
+               $ launchctl list | grep com.sasha.proxy-worker
+
+           You should see a single line — the first column is the
+           process ID, the second is the last exit code (0 means
+           healthy), the third is the label.
+
+           To remove the background install later:
+
+               $ make uninstall-proxy-launchd
+
+           Don't run BOTH 5a and 5b at the same time. They would
+           compete for the same proxy jobs.
+
+VERIFY IT'S ACTUALLY WORKING
+
+  Ingest a test video using either Option A or Option B from section
+  1. Then look at that proxy job's log file. The job ID is shown in the
+  UI on the video card while it's processing, or you can list recent
+  jobs with:
+
+      $ make diag-jobs
+
+  That prints a JSON list. Find the most recent entry where
+  "kind":"proxy" and note its "id". Then:
+
+      $ tail -f data/logs/jobs/<id>.log
+
+  (Replace <id> with the number you found.) The first line of the log
+  is a header. If the host worker handled the job, you'll see:
+
+      ==== job 17 kind=proxy video=abc-123 start=2026-04-29T... \
+        worker=host/Brians-MacBook-Air-2.local/12345 \
+        encoder=h264_videotoolbox ====
+
+  The two things to look for: "worker=host/..." (not the Docker
+  hostname) and "encoder=h264_videotoolbox". If you see those, the
+  speedup is active. If instead the header says "worker=sasha-worker/..."
+  and there's no "encoder=" line, the Docker worker grabbed the job —
+  which usually means PROXY_MAX_CONCURRENCY=0 isn't set or the worker
+  container wasn't restarted (re-do steps 3 and 4).
+
+BACKING OUT
+
+  If you want to return to the Docker-only setup at any point:
+
+  Step 1.  If you used Option 5b (launchd), uninstall it:
+
+               $ make uninstall-proxy-launchd
+
+           If you used Option 5a (foreground), just close the
+           terminal or press Ctrl-C in it.
+
+  Step 2.  Open .env in TextEdit again:
+
+               $ open -e .env
+
+           Find the line you added:
+
+               PROXY_MAX_CONCURRENCY=0
+
+           Either delete it, or put a "#" at the start of it to comment
+           it out (both work). Save and close.
+
+  Step 3.  Recreate the worker so it picks up the change:
+
+               $ docker compose up -d worker
+
+           (Again — "up -d", not "restart". The same .env-not-reread
+           gotcha applies in this direction too.)
+
+           Verify the Docker worker is doing proxies again:
+
+               $ docker compose logs worker --tail 5 | grep worker_loops_starting
+
+           You should see "proxy":1 (or whatever number is normal —
+           the default is 1).
+
+  Nothing is lost. Existing proxy files keep working. Only newly
+  ingested videos will use the Docker libx264 path again.
+
+QUALITY KNOB (RARELY TOUCHED)
+
+  videotoolbox uses a 1–100 quality scale instead of CRF. The default
+  (PROXY_VT_QUALITY=60 in .env.example) targets quality roughly
+  comparable to libx264 CRF 23 at 720p. Higher = better quality and a
+  bigger file. You almost certainly don't need to change this —
+  investigator review at 720p doesn't benefit from cranking it up.
+
+  If you do want to change it, add a line to .env the same way you
+  added PROXY_MAX_CONCURRENCY:
+
+      PROXY_VT_QUALITY=70
+
+  Then restart the host worker (Ctrl-C and re-run `make proxy-worker`,
+  or `make uninstall-proxy-launchd` followed by
+  `make install-proxy-launchd`). The Docker worker doesn't read this
+  variable, so you don't need to restart it.

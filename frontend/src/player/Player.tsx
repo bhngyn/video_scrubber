@@ -26,6 +26,13 @@ interface PlayerProps {
   videoId: string;
   fps: number;
   duration: number | null;
+  /**
+   * Fires when the underlying ``<video>`` element raises ``error`` — e.g.
+   * the proxy file is missing, truncated, or has a malformed bitstream that
+   * the browser can't decode. Lets the host page surface a recovery affordance
+   * instead of leaving the user staring at a black box.
+   */
+  onLoadError?: (err: MediaError | null) => void;
 }
 
 const SPEEDS = [0.25, 0.5, 1, 2, 4, 8, 16] as const;
@@ -41,7 +48,7 @@ type VideoEl = HTMLVideoElement & {
   cancelVideoFrameCallback?: (handle: number) => void;
 };
 
-export function Player({ incidentId, videoId, fps, duration }: PlayerProps) {
+export function Player({ incidentId, videoId, fps, duration, onLoadError }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const speedRef = useRef<number>(1);
 
@@ -221,6 +228,14 @@ export function Player({ incidentId, videoId, fps, duration }: PlayerProps) {
           className="max-h-[60vh] max-w-full"
           controls={false}
           preload="auto"
+          onError={() => {
+            onLoadError?.(videoRef.current?.error ?? null);
+          }}
+          onLoadedData={() => {
+            // Reset the error state once the file decodes — otherwise a
+            // successful re-encode would leave the banner stuck on screen.
+            onLoadError?.(null);
+          }}
         />
       </div>
 

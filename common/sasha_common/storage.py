@@ -53,8 +53,16 @@ def derived_dir(incident_id: str, video_id: str) -> Path:
     return incident_dir(incident_id) / "derived" / video_id
 
 
+def proxy_dir(incident_id: str, video_id: str) -> Path:
+    # Mirrors derived_dir's shape under proxy_data_root_resolved so the
+    # on-disk layout is identical whether proxies are local or external.
+    return (
+        get_settings().proxy_incidents_dir / incident_id / "derived" / video_id
+    )
+
+
 def proxy_path(incident_id: str, video_id: str) -> Path:
-    return derived_dir(incident_id, video_id) / "proxy.mp4"
+    return proxy_dir(incident_id, video_id) / "proxy.mp4"
 
 
 def waveform_path(incident_id: str, video_id: str, resolution: str) -> Path:
@@ -79,20 +87,35 @@ def public_url_for(path: Path) -> str | None:
     """Return the nginx-public URL for a path under data_root, or None.
 
     Originals are explicitly *not* exposed; only derived/* gets a URL.
+    Proxies may live under ``proxy_data_root`` (external drive); when they do,
+    they're served at ``/proxy-data/...`` instead of ``/data/...``.
     """
     settings = get_settings()
+    resolved = path.resolve()
+
     try:
-        relative = path.resolve().relative_to(settings.data_root.resolve())
+        relative = resolved.relative_to(settings.data_root.resolve())
+        parts = relative.parts
+        # Defense-in-depth: never publish originals.
+        if "originals" in parts:
+            return None
+        encoded = "/".join(quote(p) for p in parts)
+        return f"/data/{encoded}"
     except ValueError:
-        return None
-    parts = relative.parts
-    # Defense-in-depth: never publish originals.
-    if "originals" in parts:
-        return None
-    # Encode each segment so spaces / specials in original_filename round-trip
-    # (only relevant under derived/ which uses UUIDs, but be safe).
-    encoded = "/".join(quote(p) for p in parts)
-    return f"/data/{encoded}"
+        pass
+
+    # Proxy-data root only matters when distinct from data_root; if equal we
+    # already returned above.
+    proxy_root = settings.proxy_data_root_resolved.resolve()
+    if proxy_root != settings.data_root.resolve():
+        try:
+            relative = resolved.relative_to(proxy_root)
+            encoded = "/".join(quote(p) for p in relative.parts)
+            return f"/proxy-data/{encoded}"
+        except ValueError:
+            pass
+
+    return None
 
 
 def ensure_incident_layout(incident_id: str) -> None:
@@ -101,6 +124,10 @@ def ensure_incident_layout(incident_id: str) -> None:
 
 def ensure_derived_layout(incident_id: str, video_id: str) -> None:
     derived_dir(incident_id, video_id).mkdir(parents=True, exist_ok=True)
+
+
+def ensure_proxy_layout(incident_id: str, video_id: str) -> None:
+    proxy_dir(incident_id, video_id).mkdir(parents=True, exist_ok=True)
 
 
 def job_log_path(job_id: int) -> Path:

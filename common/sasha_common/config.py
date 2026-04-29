@@ -25,6 +25,11 @@ class Settings(BaseSettings):
     # Absolute *host* path corresponding to ``data_root`` — used to rewrite paths
     # in Premiere XML exports so the investigator's machine can find the files.
     host_data_root: Path | None = Field(None, alias="HOST_DATA_ROOT")
+    # Optional separate root for proxy.mp4 files. When unset, proxies live next
+    # to the other derived assets under ``data_root``. When set (typically to an
+    # external drive mount), only proxies move there; originals, DB, waveforms,
+    # thumbs, and motion stay under ``data_root``.
+    proxy_data_root: Path | None = Field(None, alias="PROXY_DATA_ROOT")
 
     investigator_name: str = Field("Investigator", alias="INVESTIGATOR_NAME")
 
@@ -32,8 +37,15 @@ class Settings(BaseSettings):
     dev_ingest_from_path: bool = Field(True, alias="DEV_INGEST_FROM_PATH")
 
     worker_max_concurrency: int | None = Field(None, alias="WORKER_MAX_CONCURRENCY")
+    # Dedicated worker pool for proxy jobs so they aren't queued behind
+    # waveform/thumb/motion jobs that compete for the same CPU slots.
+    proxy_max_concurrency: int | None = Field(None, alias="PROXY_MAX_CONCURRENCY")
+    # x264 preset for the proxy encode. `veryfast` is ~1.5–2× quicker than
+    # `fast` at the same CRF for all-intra; `superfast` is ~3–4×. Bigger output
+    # files but proxies live in derived/ and are disposable.
+    proxy_x264_preset: str = Field("veryfast", alias="PROXY_X264_PRESET")
 
-    @field_validator("worker_max_concurrency", mode="before")
+    @field_validator("worker_max_concurrency", "proxy_max_concurrency", mode="before")
     @classmethod
     def _empty_to_none(cls, v):
         if v == "" or v is None:
@@ -52,6 +64,14 @@ class Settings(BaseSettings):
     def incidents_dir(self) -> Path:
         return self.data_root / "incidents"
 
+    @property
+    def proxy_data_root_resolved(self) -> Path:
+        return self.proxy_data_root or self.data_root
+
+    @property
+    def proxy_incidents_dir(self) -> Path:
+        return self.proxy_data_root_resolved / "incidents"
+
     def derived_dir(self, video_id: str) -> Path:
         # Caller passes incident_id-relative video_id; layout is per CLAUDE.md
         # data/incidents/<incident_id>/derived/<video_id>/
@@ -64,11 +84,20 @@ class Settings(BaseSettings):
         return f"sqlite+aiosqlite:///{self.db_path}"
 
     def resolved_concurrency(self) -> int:
-        """Worker default: min(cpu_count // 2, 3)."""
-        if self.worker_max_concurrency:
-            return max(1, self.worker_max_concurrency)
+        """Analysis pool size. Default: min(cpu_count // 2, 3). Explicit 0
+        disables the pool (useful in odd deployments)."""
+        if self.worker_max_concurrency is not None:
+            return max(0, self.worker_max_concurrency)
         cpu = os.cpu_count() or 2
         return max(1, min(cpu // 2, 3))
+
+    def resolved_proxy_concurrency(self) -> int:
+        """Proxy pool size. Default 1. Set to 0 when running the host-side
+        videotoolbox proxy worker on macOS so the in-container proxy pool
+        stays empty (otherwise both processes race to claim proxy jobs)."""
+        if self.proxy_max_concurrency is not None:
+            return max(0, self.proxy_max_concurrency)
+        return 1
 
 
 @lru_cache(maxsize=1)

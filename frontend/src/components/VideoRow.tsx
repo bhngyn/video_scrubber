@@ -3,9 +3,10 @@ import { Link } from "react-router-dom";
 import { ChevronDown, ChevronRight, ExternalLink, Trash2 } from "lucide-react";
 
 import { IngestStrip, IngestSummary } from "@/components/IngestStrip";
+import { MarkerSummary } from "@/components/MarkerSummary";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
-import { useDeleteVideo, useJobsLive, useVideoJobs } from "@/lib/queries";
+import { useDeleteVideo, useVideoJobs } from "@/lib/queries";
 import { truncate } from "@/lib/format";
 import type { VideoRead } from "@/lib/types";
 
@@ -15,8 +16,9 @@ interface VideoRowProps {
 }
 
 export function VideoRow({ video, incidentId }: VideoRowProps) {
-  // SSE pushes updates instantly; the slow poll is a safety net for missed events.
-  useJobsLive(video.id);
+  // SSE for this incident is opened once at the IngestPanel level (one stream
+  // per incident, not per video — browsers cap concurrent EventSources at ~6
+  // per origin). The slow poll here is a safety net for missed events.
   const { data: jobs = [] } = useVideoJobs(video.id, { pollMs: 5000 });
   const del = useDeleteVideo(incidentId);
   const [expanded, setExpanded] = useState(false);
@@ -63,6 +65,16 @@ export function VideoRow({ video, incidentId }: VideoRowProps) {
           <div className="mt-2">
             <IngestStrip jobs={jobs} />
           </div>
+
+          {probeReady && (
+            <div className="mt-2">
+              <MarkerSummary
+                incidentId={incidentId}
+                videoId={video.id}
+                frameCount={video.frame_count}
+              />
+            </div>
+          )}
 
           {expanded && (
             <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-1 text-xs font-mono">

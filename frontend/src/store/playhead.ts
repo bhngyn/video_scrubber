@@ -102,6 +102,8 @@ export interface ViewportState {
   fit: (widthPx: number, frameCount: number) => void;
   /** Zoom toward an anchor frame; new fpp clamped to sensible bounds. */
   zoomToward: (anchorFrame: number, factor: number, widthPx: number, frameCount: number | null) => void;
+  /** Recenter the viewport on a frame at the current zoom level. */
+  centerOnFrame: (frame: number, widthPx: number) => void;
 }
 
 export const MIN_FRAMES_PER_PIXEL = 1 / 16; // 16 px per frame, deeply zoomed in
@@ -130,6 +132,14 @@ export const useViewport = create<ViewportState>((set, get) => ({
       startFrame: Math.max(0, Math.floor(nextStart)),
       framesPerPixel: nextFpp,
     });
+  },
+
+  centerOnFrame: (frame, widthPx) => {
+    if (widthPx <= 0) return;
+    const { framesPerPixel } = get();
+    const halfPx = widthPx / 2;
+    const nextStart = Math.max(0, Math.floor(frame - halfPx * framesPerPixel));
+    set({ startFrame: nextStart });
   },
 }));
 
