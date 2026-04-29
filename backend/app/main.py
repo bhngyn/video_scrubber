@@ -1,0 +1,72 @@
+"""Sasha backend — FastAPI app entry."""
+from __future__ import annotations
+
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+
+from sasha_common.config import get_settings
+from sasha_common.db.session import get_engine
+from sasha_common.log import configure_logging, get_logger
+
+from app.api.diag import router as diag_router
+from app.api.export import router as export_router
+from app.api.health import router as health_router
+from app.api.incidents import router as incidents_router
+from app.api.jobs_stream import router as jobs_stream_router
+from app.api.markers import router as markers_router
+from app.api.sync_groups import router as sync_groups_router
+from app.api.videos import router as videos_router
+from app.middleware.request_id import RequestIdMiddleware
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    settings = get_settings()
+    configure_logging(
+        level=settings.log_level,
+        container_role=settings.container_role,
+        log_dir=settings.log_dir,
+    )
+    log = get_logger("backend.startup")
+
+    # Ensure data directories exist.
+    settings.data_root.mkdir(parents=True, exist_ok=True)
+    settings.log_dir.mkdir(parents=True, exist_ok=True)
+    settings.job_log_dir.mkdir(parents=True, exist_ok=True)
+    settings.incidents_dir.mkdir(parents=True, exist_ok=True)
+
+    # Eagerly initialise engine + pragmas on the first connection.
+    get_engine()
+
+    log.info(
+        "backend_started",
+        data_root=str(settings.data_root),
+        db_path=str(settings.db_path),
+        diagnostics=settings.enable_diagnostics,
+    )
+    yield
+    log.info("backend_stopped")
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title="Sasha",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.add_middleware(RequestIdMiddleware)
+
+    # Routers — all mounted under /api
+    app.include_router(health_router, prefix="/api")
+    app.include_router(diag_router, prefix="/api")
+    app.include_router(incidents_router, prefix="/api")
+    app.include_router(videos_router, prefix="/api")
+    app.include_router(jobs_stream_router, prefix="/api")
+    app.include_router(markers_router, prefix="/api")
+    app.include_router(sync_groups_router, prefix="/api")
+    app.include_router(export_router, prefix="/api")
+    return app
+
+
+app = create_app()

@@ -1,0 +1,412 @@
+"""Diagnostic API. All endpoints under /api/_diag/*. Read-only unless noted.
+
+Gated by ``settings.enable_diagnostics``. Lets the developer (and Claude
+debugging at one remove) inspect the running stack without writing ad-hoc
+scripts. See plan section "Diagnostic API + observability" for the full design.
+"""
+from __future__ import annotations
+
+import os
+import platform
+import shutil
+import socket
+import subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from sasha_common.config import Settings, get_settings
+from sasha_common.db.models import (
+    Incident,
+    JobStatus,
+    Marker,
+    ProcessingJob,
+    SyncGroup,
+    SyncMember,
+    Video,
+)
+from sasha_common.db.session import async_session
+from sasha_common.storage import (
+    derived_dir,
+    job_log_path,
+    motion_path,
+    proxy_path,
+    public_url_for,
+    thumbs_manifest_path,
+    thumbs_sprite_path,
+    waveform_path,
+)
+
+from app.services import sse_buffer
+
+router = APIRouter(prefix="/_diag", tags=["diagnostics"])
+
+_STARTED_AT = datetime.now(timezone.utc)
+
+_TABLE_WHITELIST: dict[str, type] = {
+    "incidents": Incident,
+    "videos": Video,
+    "processing_jobs": ProcessingJob,
+    "markers": Marker,
+    "sync_groups": SyncGroup,
+    "sync_members": SyncMember,
+}
+
+
+def _ensure_enabled(settings: Settings = Depends(get_settings)) -> Settings:
+    if not settings.enable_diagnostics:
+        raise HTTPException(status_code=404, detail="Diagnostics disabled")
+    return settings
+
+
+def _probe_path(p: Path) -> dict[str, Any]:
+    info: dict[str, Any] = {"path": str(p), "exists": p.exists()}
+    if p.exists():
+        try:
+            info["readable"] = os.access(p, os.R_OK)
+            info["writable"] = os.access(p, os.W_OK)
+            info["is_dir"] = p.is_dir()
+        except OSError as e:
+            info["error"] = str(e)
+    return info
+
+
+def _ffmpeg_version() -> str | None:
+    if not shutil.which("ffmpeg"):
+        return None
+    try:
+        out = subprocess.run(
+            ["ffmpeg", "-version"], capture_output=True, text=True, timeout=2
+        )
+        first = out.stdout.splitlines()[0] if out.stdout else ""
+        return first or None
+    except (subprocess.TimeoutExpired, FileNotFoundError):
+        return None
+
+
+@router.get("/health/full")
+async def health_full(
+    settings: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    # DB ping + WAL pragmas
+    db_info: dict[str, Any] = {}
+    try:
+        t0 = datetime.now(timezone.utc)
+        result = await session.execute(text("PRAGMA journal_mode"))
+        journal = result.scalar()
+        result = await session.execute(text("PRAGMA busy_timeout"))
+        busy = result.scalar()
+        await session.execute(text("SELECT 1"))
+        latency_ms = (datetime.now(timezone.utc) - t0).total_seconds() * 1000
+        db_info = {
+            "ok": True,
+            "journal_mode": journal,
+            "busy_timeout": busy,
+            "latency_ms": round(latency_ms, 2),
+        }
+    except Exception as exc:  # noqa: BLE001
+        db_info = {"ok": False, "error": str(exc)}
+
+    # Per-table row counts (best effort)
+    counts: dict[str, int] = {}
+    try:
+        for name, model in _TABLE_WHITELIST.items():
+            res = await session.execute(select(func.count()).select_from(model))
+            counts[name] = int(res.scalar_one())
+    except Exception as exc:  # noqa: BLE001
+        counts["_error"] = str(exc)  # type: ignore[assignment]
+
+    # Per-job-status counts
+    job_status_counts: dict[str, int] = {}
+    try:
+        res = await session.execute(
+            select(ProcessingJob.status, func.count()).group_by(ProcessingJob.status)
+        )
+        for status, n in res.all():
+            job_status_counts[str(status.value if hasattr(status, "value") else status)] = int(n)
+    except Exception as exc:  # noqa: BLE001
+        job_status_counts["_error"] = str(exc)  # type: ignore[assignment]
+
+    # Disk free
+    try:
+        usage = shutil.disk_usage(settings.data_root)
+        disk = {
+            "total_gb": round(usage.total / 1e9, 2),
+            "used_gb": round(usage.used / 1e9, 2),
+            "free_gb": round(usage.free / 1e9, 2),
+        }
+    except OSError as exc:
+        disk = {"error": str(exc)}
+
+    return {
+        "ok": db_info.get("ok", False),
+        "container": settings.container_role,
+        "hostname": socket.gethostname(),
+        "python": platform.python_version(),
+        "started_at": _STARTED_AT.isoformat(),
+        "now": datetime.now(timezone.utc).isoformat(),
+        "ffmpeg_version": _ffmpeg_version(),
+        "paths": {
+            "data_root": _probe_path(settings.data_root),
+            "incidents_dir": _probe_path(settings.incidents_dir),
+            "log_dir": _probe_path(settings.log_dir),
+            "test_videos_root": _probe_path(settings.test_videos_root),
+            "db_path": _probe_path(settings.db_path),
+        },
+        "db": db_info,
+        "table_row_counts": counts,
+        "job_status_counts": job_status_counts,
+        "disk": disk,
+    }
+
+
+@router.get("/config")
+async def config(settings: Settings = Depends(_ensure_enabled)) -> dict[str, Any]:
+    return {
+        "container_role": settings.container_role,
+        "log_level": settings.log_level,
+        "data_root": str(settings.data_root),
+        "test_videos_root": str(settings.test_videos_root),
+        "db_path": str(settings.db_path),
+        "investigator_name": settings.investigator_name,
+        "enable_diagnostics": settings.enable_diagnostics,
+        "dev_ingest_from_path": settings.dev_ingest_from_path,
+        "worker_max_concurrency": settings.worker_max_concurrency,
+        "resolved_concurrency": settings.resolved_concurrency(),
+    }
+
+
+@router.get("/db/recent")
+async def db_recent(
+    table: str = Query(..., description="Whitelisted table name"),
+    limit: int = Query(50, ge=1, le=500),
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    model = _TABLE_WHITELIST.get(table)
+    if model is None:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unknown table. Allowed: {sorted(_TABLE_WHITELIST.keys())}",
+        )
+    # Order by created_at if present, else id
+    order_col = getattr(model, "created_at", None) or getattr(model, "id", None)
+    stmt = select(model).order_by(order_col.desc()).limit(limit)
+    res = await session.execute(stmt)
+    rows = res.scalars().all()
+
+    def _row_to_dict(obj: Any) -> dict[str, Any]:
+        out = {}
+        for col in obj.__table__.columns:
+            val = getattr(obj, col.name)
+            if hasattr(val, "isoformat"):
+                val = val.isoformat()
+            elif hasattr(val, "value"):  # enum
+                val = val.value
+            out[col.name] = val
+        return out
+
+    return {"table": table, "count": len(rows), "rows": [_row_to_dict(r) for r in rows]}
+
+
+# ---------------------------------------------------------------------------
+# M3 additions: jobs + files
+# ---------------------------------------------------------------------------
+
+
+def _job_to_dict(job: ProcessingJob) -> dict[str, Any]:
+    # SQLite drops tz info on round-trip; normalise so deltas don't blow up.
+    def _aware(dt):
+        if dt is None:
+            return None
+        if dt.tzinfo is None:
+            return dt.replace(tzinfo=timezone.utc)
+        return dt
+
+    started = _aware(job.started_at)
+    finished = _aware(job.finished_at)
+    duration_ms = (
+        int((finished - started).total_seconds() * 1000)
+        if (started and finished)
+        else None
+    )
+    return {
+        "id": job.id,
+        "video_id": job.video_id,
+        "kind": job.kind.value if hasattr(job.kind, "value") else job.kind,
+        "status": job.status.value if hasattr(job.status, "value") else job.status,
+        "progress": job.progress,
+        "error": job.error,
+        "attempts": job.attempts,
+        "worker_id": job.worker_id,
+        "claimed_at": _aware(job.claimed_at).isoformat() if job.claimed_at else None,
+        "started_at": started.isoformat() if started else None,
+        "finished_at": finished.isoformat() if finished else None,
+        "created_at": _aware(job.created_at).isoformat(),
+        "duration_ms": duration_ms,
+    }
+
+
+@router.get("/jobs")
+async def diag_jobs(
+    status: str | None = Query(None),
+    kind: str | None = Query(None),
+    video_id: str | None = Query(None),
+    limit: int = Query(50, ge=1, le=500),
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    stmt = select(ProcessingJob).order_by(ProcessingJob.id.desc()).limit(limit)
+    if status:
+        stmt = stmt.where(ProcessingJob.status == status)
+    if kind:
+        stmt = stmt.where(ProcessingJob.kind == kind)
+    if video_id:
+        stmt = stmt.where(ProcessingJob.video_id == video_id)
+    res = await session.execute(stmt)
+    jobs = res.scalars().all()
+    return {"count": len(jobs), "jobs": [_job_to_dict(j) for j in jobs]}
+
+
+@router.get("/jobs/{job_id}")
+async def diag_job_detail(
+    job_id: int,
+    log_tail_lines: int = Query(200, ge=0, le=2000),
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    job = await session.get(ProcessingJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+
+    log_path = job_log_path(job_id)
+    log_lines: list[str] = []
+    if log_path.exists() and log_tail_lines > 0:
+        try:
+            with log_path.open("r", encoding="utf-8", errors="replace") as fh:
+                # Cheap tail — read last ~256 KB then split.
+                fh.seek(0, os.SEEK_END)
+                size = fh.tell()
+                fh.seek(max(0, size - 256 * 1024), os.SEEK_SET)
+                tail = fh.read()
+                log_lines = tail.splitlines()[-log_tail_lines:]
+        except OSError as exc:
+            log_lines = [f"<unable to read log: {exc}>"]
+
+    return {
+        "job": _job_to_dict(job),
+        "log_path": str(log_path),
+        "log_exists": log_path.exists(),
+        "log_size_bytes": log_path.stat().st_size if log_path.exists() else 0,
+        "log_tail": log_lines,
+    }
+
+
+@router.post("/jobs/{job_id}/requeue")
+async def diag_job_requeue(
+    job_id: int,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    job = await session.get(ProcessingJob, job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Job not found")
+    if job.status not in (JobStatus.failed, JobStatus.processing):
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot requeue job in status {job.status.value}",
+        )
+    job.status = JobStatus.pending
+    job.error = None
+    job.progress = 0
+    job.worker_id = None
+    job.claimed_at = None
+    job.started_at = None
+    job.finished_at = None
+    job.attempts = (job.attempts or 0) + 1
+    await session.commit()
+    await session.refresh(job)
+    return {"ok": True, "job": _job_to_dict(job)}
+
+
+@router.get("/videos/{video_id}/files")
+async def diag_video_files(
+    video_id: str,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    video = await session.get(Video, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    inc = video.incident_id
+    expected: list[tuple[str, Path]] = [
+        ("proxy", proxy_path(inc, video_id)),
+        ("waveform_1s", waveform_path(inc, video_id, "1s")),
+        ("waveform_100ms", waveform_path(inc, video_id, "100ms")),
+        ("waveform_10ms", waveform_path(inc, video_id, "10ms")),
+        ("thumbs_1s_sprite", thumbs_sprite_path(inc, video_id, "1s")),
+        ("thumbs_1s_manifest", thumbs_manifest_path(inc, video_id, "1s")),
+        ("thumbs_5f_sprite", thumbs_sprite_path(inc, video_id, "5f")),
+        ("thumbs_5f_manifest", thumbs_manifest_path(inc, video_id, "5f")),
+        ("motion", motion_path(inc, video_id)),
+    ]
+    derived: list[dict[str, Any]] = []
+    for label, p in expected:
+        info: dict[str, Any] = {"label": label, "path": str(p), "exists": p.exists()}
+        if p.exists():
+            stat = p.stat()
+            info["size_bytes"] = stat.st_size
+            info["mtime"] = stat.st_mtime
+            info["public_url"] = public_url_for(p)
+        derived.append(info)
+
+    original = Path(video.original_path)
+    original_info: dict[str, Any] = {
+        "path": str(original),
+        "exists": original.exists(),
+        "stored_hash": video.original_hash,
+    }
+    if original.exists():
+        stat = original.stat()
+        original_info["size_bytes"] = stat.st_size
+        original_info["mtime"] = stat.st_mtime
+
+    derived_root = derived_dir(inc, video_id)
+    return {
+        "video_id": video_id,
+        "incident_id": inc,
+        "original": original_info,
+        "derived_dir": str(derived_root),
+        "derived_dir_exists": derived_root.exists(),
+        "derived_assets": derived,
+    }
+
+
+@router.get("/sse/recent")
+async def diag_sse_recent(
+    video_id: str = Query(..., description="Video UUID to inspect."),
+    n: int = Query(100, ge=1, le=500),
+    _: Settings = Depends(_ensure_enabled),
+) -> dict[str, Any]:
+    return {"video_id": video_id, "events": sse_buffer.recent(video_id, n=n)}
+
+
+@router.get("/incidents/{incident_id}/export-preview")
+async def diag_export_preview(
+    incident_id: str,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+):
+    """Render the Premiere XML without writing a file. For dev diffing."""
+    from fastapi.responses import Response
+
+    from app.api.export import _build_payload
+
+    body = await _build_payload(session, incident_id)
+    return Response(content=body, media_type="text/xml")

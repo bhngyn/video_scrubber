@@ -1,0 +1,38 @@
+@import "./tokens.css";
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Compact form controls by default */
+input, textarea, select, button {
+  font-family: inherit;
+  font-size: inherit;
+}
+
+input[type="text"], input[type="search"], textarea {
+  background: theme('colors.panel');
+  border: 1px solid theme('colors.border');
+  border-radius: 4px;
+  padding: 6px 8px;
+  color: theme('colors.ink.primary');
+  outline: none;
+  transition: border-color 120ms ease;
+}
+input[type="text"]:focus, input[type="search"]:focus, textarea:focus {
+  border-color: theme('colors.accent.dim');
+}
+
+button {
+  cursor: pointer;
+}

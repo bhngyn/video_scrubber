@@ -1,0 +1,42 @@
+/* Sasha design tokens. Most styling goes through Tailwind classes; this file
+   captures values that are awkward to express in tailwind.config.js (raw
+   shadows, gradients, scrollbar styling) and global resets. */
+
+:root {
+  --shadow-card: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-popover: 0 8px 32px rgba(0, 0, 0, 0.6);
+
+  /* Timeline lane heights (logical, used by canvas renderer). */
+  --lane-ruler: 24px;
+  --lane-thumbs: 60px;
+  --lane-waveform: 48px;
+  --lane-motion: 24px;
+  --lane-markers: 40px;
+}
+
+/* Better-feeling scrollbars on dark UI. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2a2a31;
+  border-radius: 5px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: #3a3a44;
+}
+
+/* Selection color (keeps the accent rare elsewhere). */
+::selection {
+  background: rgba(76, 201, 240, 0.35);
+}
+
+/* Stop browser drag-image flashes inside the timeline canvas areas. */
+canvas {
+  -webkit-user-drag: none;
+  user-select: none;
+}

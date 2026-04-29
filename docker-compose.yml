@@ -1,0 +1,78 @@
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: sasha-nginx
+    ports:
+      - "127.0.0.1:80:80"
+    volumes:
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./data:/data:ro
+    depends_on:
+      - backend
+      - frontend
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: sasha-backend
+    environment:
+      - DATA_ROOT=/data
+      - TEST_VIDEOS_ROOT=/test-videos
+      - DB_PATH=/data/incidents.db
+      - HOST_DATA_ROOT=${HOST_DATA_ROOT:-./data}
+      - INVESTIGATOR_NAME=${INVESTIGATOR_NAME:-Investigator}
+      - ENABLE_DIAGNOSTICS=${ENABLE_DIAGNOSTICS:-1}
+      - DEV_INGEST_FROM_PATH=${DEV_INGEST_FROM_PATH:-1}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - CONTAINER_ROLE=backend
+    volumes:
+      - ./data:/data
+      - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
+      - ./backend:/app/backend
+      - ./common:/app/common
+    working_dir: /app/backend
+    command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
+    restart: unless-stopped
+
+  worker:
+    build:
+      context: .
+      dockerfile: worker/Dockerfile
+    container_name: sasha-worker
+    environment:
+      - DATA_ROOT=/data
+      - TEST_VIDEOS_ROOT=/test-videos
+      - DB_PATH=/data/incidents.db
+      - WORKER_MAX_CONCURRENCY=${WORKER_MAX_CONCURRENCY:-}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - CONTAINER_ROLE=worker
+    volumes:
+      - ./data:/data
+      - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
+      - ./worker:/app/worker
+      - ./common:/app/common
+    working_dir: /app/worker
+    command: ["python", "-m", "app.main"]
+    depends_on:
+      backend:
+        condition: service_started
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: sasha-frontend
+    environment:
+      - NODE_ENV=development
+    volumes:
+      - ./frontend:/app
+      - frontend_node_modules:/app/node_modules
+    working_dir: /app
+    command: ["npm", "run", "dev", "--", "--host", "0.0.0.0", "--port", "5173"]
+    restart: unless-stopped
+
+volumes:
+  frontend_node_modules:

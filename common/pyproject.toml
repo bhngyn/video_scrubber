@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sasha-common"
+version = "0.1.0"
+description = "Shared code between Sasha backend and worker."
+requires-python = ">=3.12"
+dependencies = [
+    "sqlalchemy>=2.0",
+    "aiosqlite>=0.19",
+    "pydantic>=2.5",
+    "pydantic-settings>=2.1",
+    "structlog>=24.1",
+    "orjson>=3.9",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["sasha_common*"]

@@ -1,0 +1,231 @@
+"""SQLAlchemy 2.x models per CLAUDE.md.
+
+The data model is fixed by spec — do not invent fields without proposing in chat.
+"""
+from __future__ import annotations
+
+import enum
+import uuid
+from datetime import datetime, timezone
+from typing import Optional
+
+from sqlalchemy import (
+    DateTime,
+    Enum as SAEnum,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+)
+from sqlalchemy.orm import (
+    DeclarativeBase,
+    Mapped,
+    mapped_column,
+    relationship,
+)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_id() -> str:
+    return str(uuid.uuid4())
+
+
+class Base(DeclarativeBase):
+    pass
+
+
+# ---------------------------------------------------------------------------
+# Enums
+# ---------------------------------------------------------------------------
+
+
+class JobKind(str, enum.Enum):
+    hash = "hash"
+    probe = "probe"
+    proxy = "proxy"
+    waveform_10ms = "waveform_10ms"
+    waveform_100ms = "waveform_100ms"
+    waveform_1s = "waveform_1s"
+    thumbs_1s = "thumbs_1s"
+    thumbs_5f = "thumbs_5f"
+    motion = "motion"
+
+
+JOB_KINDS_IN_ORDER: tuple[JobKind, ...] = (
+    JobKind.hash,
+    JobKind.probe,
+    JobKind.proxy,
+    JobKind.waveform_1s,
+    JobKind.thumbs_1s,
+    JobKind.waveform_100ms,
+    JobKind.waveform_10ms,
+    JobKind.thumbs_5f,
+    JobKind.motion,
+)
+
+
+class JobStatus(str, enum.Enum):
+    pending = "pending"
+    processing = "processing"
+    ready = "ready"
+    failed = "failed"
+
+
+class MarkerKind(str, enum.Enum):
+    point = "point"
+    segment = "segment"
+
+
+# ---------------------------------------------------------------------------
+# Tables
+# ---------------------------------------------------------------------------
+
+
+class Incident(Base):
+    __tablename__ = "incidents"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    case_number: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    investigator: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    videos: Mapped[list["Video"]] = relationship(
+        back_populates="incident", cascade="all, delete-orphan"
+    )
+    sync_groups: Mapped[list["SyncGroup"]] = relationship(
+        back_populates="incident", cascade="all, delete-orphan"
+    )
+
+
+class Video(Base):
+    __tablename__ = "videos"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    original_path: Mapped[str] = mapped_column(Text, nullable=False)
+    original_filename: Mapped[str] = mapped_column(Text, nullable=False)
+    original_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    # Probed metadata. fps is the canonical CFR-forced rate (matches proxy).
+    fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    r_frame_rate: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    avg_frame_rate: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    duration_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    frame_count: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    width: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    height: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    codec: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    audio_codec: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    incident: Mapped[Incident] = relationship(back_populates="videos")
+    jobs: Mapped[list["ProcessingJob"]] = relationship(
+        back_populates="video", cascade="all, delete-orphan"
+    )
+    markers: Mapped[list["Marker"]] = relationship(
+        back_populates="video", cascade="all, delete-orphan"
+    )
+
+    def derived_dir_relative(self) -> str:
+        """Path relative to data root: incidents/<incident_id>/derived/<video_id>/"""
+        return f"incidents/{self.incident_id}/derived/{self.id}"
+
+    def originals_dir_relative(self) -> str:
+        return f"incidents/{self.incident_id}/originals"
+
+
+class ProcessingJob(Base):
+    __tablename__ = "processing_jobs"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[JobKind] = mapped_column(SAEnum(JobKind, native_enum=False), nullable=False)
+    status: Mapped[JobStatus] = mapped_column(
+        SAEnum(JobStatus, native_enum=False), nullable=False, default=JobStatus.pending, index=True
+    )
+    progress: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    worker_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    claimed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    started_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    video: Mapped[Video] = relationship(back_populates="jobs")
+
+
+class Marker(Base):
+    __tablename__ = "markers"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    kind: Mapped[MarkerKind] = mapped_column(SAEnum(MarkerKind, native_enum=False), nullable=False)
+
+    start_frame: Mapped[int] = mapped_column(Integer, nullable=False)
+    start_seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    end_frame: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    end_seconds: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+
+    label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    category: Mapped[str] = mapped_column(String(64), default="amber", nullable=False)
+    color: Mapped[str] = mapped_column(String(16), default="#ffb224", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    created_by: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+
+    video: Mapped[Video] = relationship(back_populates="markers")
+
+
+class SyncGroup(Base):
+    __tablename__ = "sync_groups"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    incident: Mapped[Incident] = relationship(back_populates="sync_groups")
+    members: Mapped[list["SyncMember"]] = relationship(
+        back_populates="sync_group", cascade="all, delete-orphan"
+    )
+
+
+class SyncMember(Base):
+    __tablename__ = "sync_members"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    sync_group_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("sync_groups.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    offset_frames: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+
+    sync_group: Mapped[SyncGroup] = relationship(back_populates="members")

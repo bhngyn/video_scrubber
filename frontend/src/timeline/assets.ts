@@ -1,0 +1,116 @@
+/**
+ * Loaders for the derived assets the timeline renders. All paths are served
+ * by nginx at /data/incidents/<incident>/derived/<video_id>/...
+ */
+import { useQuery } from "@tanstack/react-query";
+import { parseWaveform, type WaveformData } from "@/util/waveform";
+
+export interface ThumbsManifest {
+  tile_w: number;
+  tile_h: number;
+  cols: number;
+  rows: number;
+  count: number;
+  interval: "1s" | "5f";
+  fps: number | null;
+  duration_seconds: number | null;
+}
+
+export interface ThumbsResource {
+  manifest: ThumbsManifest;
+  image: HTMLImageElement;
+  /** Returns 0-based tile index for a given frame. */
+  tileIndexForFrame: (frame: number, fps: number) => number;
+}
+
+function derivedUrl(
+  incidentId: string,
+  videoId: string,
+  filename: string
+): string {
+  // Filenames are well-known, ASCII; no encoding needed.
+  return `/data/incidents/${incidentId}/derived/${videoId}/${filename}`;
+}
+
+export function useThumbs(
+  incidentId: string,
+  videoId: string,
+  tier: "1s" | "5f",
+  enabled: boolean
+) {
+  return useQuery<ThumbsResource>({
+    queryKey: ["thumbs", videoId, tier],
+    enabled: enabled && Boolean(incidentId && videoId),
+    staleTime: Infinity,
+    queryFn: async () => {
+      const manifestUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.json`);
+      const spriteUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.jpg`);
+
+      const manifestRes = await fetch(manifestUrl);
+      if (!manifestRes.ok) throw new Error(`thumbs ${tier} manifest ${manifestRes.status}`);
+      const manifest = (await manifestRes.json()) as ThumbsManifest;
+
+      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => resolve(img);
+        img.onerror = () => reject(new Error("thumbs sprite failed to load"));
+        img.src = spriteUrl;
+      });
+
+      const tileIndexForFrame = (frame: number, fps: number) => {
+        if (manifest.count <= 0) return 0;
+        const idx = tier === "1s"
+          ? Math.floor(frame / Math.max(1, fps))    // 1 thumb per source-second
+          : Math.floor(frame / 5);                  // 1 thumb per 5 frames
+        return Math.max(0, Math.min(manifest.count - 1, idx));
+      };
+
+      return { manifest, image, tileIndexForFrame };
+    },
+  });
+}
+
+export function useWaveform(
+  incidentId: string,
+  videoId: string,
+  tier: "1s" | "100ms" | "10ms",
+  enabled: boolean
+) {
+  return useQuery<WaveformData>({
+    queryKey: ["waveform", videoId, tier],
+    enabled: enabled && Boolean(incidentId && videoId),
+    staleTime: Infinity,
+    queryFn: async () => {
+      const url = derivedUrl(incidentId, videoId, `waveform_${tier}.bin`);
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`waveform ${tier} ${res.status}`);
+      const buf = await res.arrayBuffer();
+      return parseWaveform(buf);
+    },
+  });
+}
+
+export function proxyUrl(incidentId: string, videoId: string): string {
+  return derivedUrl(incidentId, videoId, "proxy.mp4");
+}
+
+export interface MotionData {
+  interval_s: number;
+  duration: number;
+  fps: number | null;
+  samples: number[];
+}
+
+export function useMotion(incidentId: string, videoId: string, enabled: boolean) {
+  return useQuery<MotionData>({
+    queryKey: ["motion", videoId],
+    enabled: enabled && Boolean(incidentId && videoId),
+    staleTime: Infinity,
+    queryFn: async () => {
+      const url = derivedUrl(incidentId, videoId, "motion.json");
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`motion ${res.status}`);
+      return (await res.json()) as MotionData;
+    },
+  });
+}

@@ -1,0 +1,206 @@
+// Shapes returned by the backend. Keep in lockstep with backend/app/schemas/*.
+
+export interface IncidentRead {
+  id: string;
+  name: string;
+  case_number: string;
+  investigator: string;
+  notes: string;
+  created_at: string; // ISO 8601
+}
+
+export interface IncidentSummary extends IncidentRead {
+  video_count: number;
+}
+
+export interface IncidentCreate {
+  name: string;
+  case_number?: string;
+  investigator?: string;
+  notes?: string;
+}
+
+export interface IncidentUpdate {
+  name?: string;
+  case_number?: string;
+  investigator?: string;
+  notes?: string;
+}
+
+export interface VideoRead {
+  id: string;
+  incident_id: string;
+  original_filename: string;
+  original_path: string;
+  original_hash: string | null;
+  fps: number | null;
+  r_frame_rate: string | null;
+  avg_frame_rate: string | null;
+  duration_seconds: number | null;
+  frame_count: number | null;
+  width: number | null;
+  height: number | null;
+  codec: string | null;
+  audio_codec: string | null;
+  created_at: string;
+}
+
+export type JobStatus = "pending" | "processing" | "ready" | "failed";
+
+export type JobKind =
+  | "hash"
+  | "probe"
+  | "proxy"
+  | "waveform_1s"
+  | "waveform_100ms"
+  | "waveform_10ms"
+  | "thumbs_1s"
+  | "thumbs_5f"
+  | "motion";
+
+export interface JobRead {
+  id: number;
+  video_id: string;
+  kind: JobKind;
+  status: JobStatus;
+  progress: number;
+  error: string | null;
+  attempts: number;
+  worker_id: string | null;
+  claimed_at: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+}
+
+export interface TestVideoEntry {
+  relative_path: string;
+  name: string;
+  size_bytes: number;
+  mtime: number;
+}
+
+// All nine job kinds in display order — used by the ingest progress strip.
+export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
+  "hash",
+  "probe",
+  "proxy",
+  "waveform_1s",
+  "thumbs_1s",
+  "waveform_100ms",
+  "waveform_10ms",
+  "thumbs_5f",
+  "motion",
+];
+
+export const JOB_KIND_LABELS: Record<JobKind, string> = {
+  hash: "Hash",
+  probe: "Probe",
+  proxy: "Proxy",
+  waveform_1s: "Waveform 1s",
+  waveform_100ms: "Waveform 100ms",
+  waveform_10ms: "Waveform 10ms",
+  thumbs_1s: "Thumbs 1s",
+  thumbs_5f: "Thumbs 5f",
+  motion: "Motion",
+};
+
+// ---------------------------------------------------------------------------
+// Markers
+// ---------------------------------------------------------------------------
+
+export type MarkerKind = "point" | "segment";
+
+export interface MarkerRead {
+  id: string;
+  video_id: string;
+  kind: MarkerKind;
+  start_frame: number;
+  start_seconds: number;
+  end_frame: number | null;
+  end_seconds: number | null;
+  label: string;
+  description: string;
+  category: string;
+  color: string;
+  created_at: string;
+  created_by: string;
+}
+
+export interface MarkerCreate {
+  kind: MarkerKind;
+  start_frame: number;
+  start_seconds: number;
+  end_frame?: number | null;
+  end_seconds?: number | null;
+  label?: string;
+  description?: string;
+  category?: string;
+  color?: string;
+  created_by?: string;
+}
+
+export interface MarkerUpdate {
+  start_frame?: number;
+  start_seconds?: number;
+  end_frame?: number | null;
+  end_seconds?: number | null;
+  label?: string;
+  description?: string;
+  category?: string;
+  color?: string;
+}
+
+/** Fixed 8-slot palette per the plan. Hardcoded — no admin UI in MVP. */
+export interface MarkerPaletteEntry {
+  category: string;
+  color: string;
+  label: string;
+}
+
+export const MARKER_PALETTE: readonly MarkerPaletteEntry[] = [
+  { category: "red", color: "#e5484d", label: "Red" },
+  { category: "orange", color: "#f76b15", label: "Orange" },
+  { category: "amber", color: "#ffb224", label: "Amber" },
+  { category: "green", color: "#46a758", label: "Green" },
+  { category: "cyan", color: "#4cc9f0", label: "Cyan" },
+  { category: "blue", color: "#3e63dd", label: "Blue" },
+  { category: "violet", color: "#8e4ec6", label: "Violet" },
+  { category: "pink", color: "#e93d82", label: "Pink" },
+] as const;
+
+export const DEFAULT_MARKER_CATEGORY = "amber";
+export const DEFAULT_MARKER_COLOR = "#ffb224";
+
+export function paletteEntryFor(category: string): MarkerPaletteEntry {
+  return MARKER_PALETTE.find((e) => e.category === category) ?? MARKER_PALETTE[2];
+}
+
+// ---------------------------------------------------------------------------
+// Sync groups
+// ---------------------------------------------------------------------------
+
+export interface SyncMemberRead {
+  id: string;
+  sync_group_id: string;
+  video_id: string;
+  offset_frames: number;
+}
+
+export interface SyncGroupRead {
+  id: string;
+  incident_id: string;
+  name: string;
+  created_at: string;
+  members: SyncMemberRead[];
+}
+
+export interface SyncMemberInput {
+  video_id: string;
+  offset_frames: number;
+}
+
+export interface SyncGroupCreate {
+  name?: string;
+  members: SyncMemberInput[];
+}
