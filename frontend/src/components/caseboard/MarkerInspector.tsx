@@ -14,11 +14,13 @@
  */
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   Eye,
   Layers,
   Loader2,
   MapPin,
+  Plus,
   Trash2,
   X,
 } from "lucide-react";
@@ -37,7 +39,11 @@ import {
 } from "@/lib/queries";
 import { useAutosave } from "@/hooks/useAutosave";
 import { useCaseBoardSelection } from "@/store/caseBoardSelection";
-import { nextOpenTrack, nextSequenceStartFrame } from "@/lib/assembly";
+import {
+  createAssemblyAndAddMarker,
+  nextOpenTrack,
+  nextSequenceStartFrame,
+} from "@/lib/assembly";
 import { resolveCategory, type AssemblyRead, type MarkerRead, type VideoRead } from "@/lib/types";
 import { formatFrameLabel, formatTimecode } from "@/util/frames";
 import { cn } from "@/lib/cn";
@@ -219,21 +225,25 @@ export function MarkerInspector({ incidentId, marker }: MarkerInspectorProps) {
           variant="secondary"
           onClick={() => setShowAssemblyPicker((v) => !v)}
           disabled={
-            assemblies.length === 0 ||
             marker.kind === "point" /* segments only — single-frame markers can't
             become assembly clips because the assembly clip needs an in/out range */
           }
-          aria-label="Add to assembly"
+          aria-label={
+            assemblies.length === 0
+              ? "Create assembly with this segment"
+              : "Add to assembly"
+          }
         >
           <Layers size={14} />
           {marker.kind === "point"
             ? "Only segment markers can join an assembly"
             : assemblies.length === 0
-            ? "No assemblies yet"
+            ? "Create assembly with this segment"
             : "Add to assembly…"}
         </Button>
-        {showAssemblyPicker && (
+        {showAssemblyPicker && marker.kind === "segment" && (
           <AssemblyPicker
+            incidentId={incidentId}
             assemblies={assemblies}
             marker={marker}
             onClose={() => setShowAssemblyPicker(false)}
@@ -254,16 +264,51 @@ export function MarkerInspector({ incidentId, marker }: MarkerInspectorProps) {
 }
 
 function AssemblyPicker({
+  incidentId,
   assemblies,
   marker,
   onClose,
 }: {
+  incidentId: string;
   assemblies: AssemblyRead[];
   marker: MarkerRead;
   onClose: () => void;
 }) {
+  const navigate = useNavigate();
+  const qc = useQueryClient();
+  const [creating, setCreating] = useState(false);
+
+  const onCreateNew = async () => {
+    setCreating(true);
+    try {
+      const newId = await createAssemblyAndAddMarker(qc, incidentId, marker);
+      onClose();
+      navigate(`/incidents/${incidentId}/assemblies/${newId}`);
+    } finally {
+      setCreating(false);
+    }
+  };
+
   return (
     <div className="rounded-md border border-border bg-card overflow-hidden">
+      <button
+        type="button"
+        onClick={onCreateNew}
+        disabled={creating}
+        className={cn(
+          "w-full flex items-center gap-3 px-3 py-2 text-left",
+          "border-b border-border",
+          "text-prose-sm text-accent hover:bg-page",
+          "disabled:opacity-60",
+        )}
+      >
+        {creating ? (
+          <Loader2 size={12} className="animate-spin" />
+        ) : (
+          <Plus size={12} />
+        )}
+        <span className="flex-1 truncate">Create new assembly with this segment</span>
+      </button>
       {assemblies.map((a) => (
         <AssemblyAddRow
           key={a.id}

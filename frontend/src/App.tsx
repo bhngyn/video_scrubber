@@ -8,6 +8,7 @@ import Settings from "./pages/Settings";
 import MarkMode from "./pages/VideoReview";
 import SyncMode from "./pages/SyncReview";
 import ComposeMode from "./pages/AssemblyBuilder";
+import ComposeIndex from "./pages/ComposeIndex";
 import WorkspaceLayout from "./components/workspace/WorkspaceLayout";
 import { CommandPalette } from "./components/CommandPalette";
 import { TooltipProvider } from "./components/Tooltip";
@@ -27,6 +28,7 @@ export default function App() {
           <Route index element={<BrowseMode />} />
           <Route path="videos/:videoId" element={<MarkMode />} />
           <Route path="sync-groups/:sgId" element={<SyncMode />} />
+          <Route path="compose" element={<ComposeIndex />} />
           <Route path="assemblies/:aid" element={<ComposeMode />} />
           <Route path="deliver" element={<DeliverMode />} />
         </Route>

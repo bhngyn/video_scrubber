@@ -78,6 +78,7 @@ function modeFromPath(pathname: string, incidentId: string): WorkspaceMode {
   if (pathname.startsWith(`${base}/videos/`)) return "mark";
   if (pathname.startsWith(`${base}/sync-groups/`)) return "sync";
   if (pathname.startsWith(`${base}/assemblies/`)) return "compose";
+  if (pathname === `${base}/compose`) return "compose";
   return "browse";
 }
 
@@ -211,9 +212,15 @@ export default function WorkspaceLayout() {
     if (target) navigate(`/incidents/${id}/sync-groups/${target}`);
   };
   const goCompose = () => {
-    const target =
-      lastAssemblyId ?? assemblies[0]?.id ?? null;
+    // `lastAssemblyId` can dangle if the assembly was deleted from the rail
+    // or another tab. Validate against the live list before following it.
+    const remembered =
+      lastAssemblyId && assemblies.some((a) => a.id === lastAssemblyId)
+        ? lastAssemblyId
+        : null;
+    const target = remembered ?? assemblies[0]?.id ?? null;
     if (target) navigate(`/incidents/${id}/assemblies/${target}`);
+    else navigate(`/incidents/${id}/compose`);
   };
   const goDeliver = () => navigate(`/incidents/${id}/deliver`);
 
@@ -308,12 +315,7 @@ export default function WorkspaceLayout() {
           onClick={goCompose}
           Icon={Layers}
           label="Compose"
-          enabled={assemblies.length > 0}
-          disabledHint={
-            assemblies.length === 0
-              ? "Create an assembly from a matching scene"
-              : undefined
-          }
+          enabled
         />
         <div className="flex-1" />
         <ModeTab
