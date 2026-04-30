@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight, ExternalLink, Trash2 } from "lucide-react";
 
 import { IngestStrip, IngestSummary } from "@/components/IngestStrip";
 import { MarkerSummary } from "@/components/MarkerSummary";
+import { MatchSummary } from "@/components/MatchSummary";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { useDeleteVideo, useVideoJobs } from "@/lib/queries";
@@ -72,6 +73,16 @@ export function VideoRow({ video, incidentId }: VideoRowProps) {
                 incidentId={incidentId}
                 videoId={video.id}
                 frameCount={video.frame_count}
+              />
+            </div>
+          )}
+
+          {probeReady && (
+            <div className="mt-2">
+              <MatchSummary
+                incidentId={incidentId}
+                videoId={video.id}
+                durationSeconds={video.duration_seconds}
               />
             </div>
           )}

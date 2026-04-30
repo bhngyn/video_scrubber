@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <marker id="arr12" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#46a758"/>
+    </marker>
+    <style>
+      .box { fill: #14181f; stroke: #2e2e2e; stroke-width: 1.2; }
+      .container { fill: #0c0e14; stroke: #4f7ed1; stroke-width: 1.4; }
+      .host { fill: #0e1a14; stroke: #46a758; stroke-width: 1.4; }
+      .premiere { fill: #1a0e1c; stroke: #c95df0; stroke-width: 1.4; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .code { fill: #cdcdcd; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .arrow { stroke: #46a758; stroke-width: 1.4; fill: none; }
+      .pill { fill: #1c2a14; stroke: #46a758; }
+      .pill-t { fill: #46a758; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 10px; font-weight: 700; }
+    </style>
+  </defs>
+  <rect width="720" height="320" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Export rewrites paths so Premiere finds the originals</text>
+  <text class="sub" x="20" y="40">Inside the container the path looks one way; on your Mac it looks another. HOST_DATA_ROOT bridges them.</text>
+
+  <!-- Container path -->
+  <g transform="translate(20, 80)">
+    <rect class="box container" x="0" y="0" width="320" height="64" rx="4"/>
+    <text class="lbl" x="14" y="20" fill="#7aa7ff">Inside the container</text>
+    <text class="code" x="14" y="44">/data/incidents/&lt;id&gt;/originals/MED_021.mp4</text>
+  </g>
+
+  <!-- Pill: HOST_DATA_ROOT -->
+  <g transform="translate(370, 92)">
+    <rect class="pill" x="0" y="0" width="160" height="36" rx="18"/>
+    <text class="pill-t" x="80" y="22" text-anchor="middle">HOST_DATA_ROOT</text>
+  </g>
+
+  <!-- Host path -->
+  <g transform="translate(20, 174)">
+    <rect class="box host" x="0" y="0" width="540" height="64" rx="4"/>
+    <text class="lbl" x="14" y="20" fill="#46a758">On your Mac</text>
+    <text class="code" x="14" y="44">/Users/brian/Documents/sasha/data/incidents/&lt;id&gt;/originals/MED_021.mp4</text>
+  </g>
+
+  <!-- Premiere XML -->
+  <g transform="translate(20, 254)">
+    <rect class="box premiere" x="0" y="0" width="660" height="48" rx="4"/>
+    <text class="lbl" x="14" y="20" fill="#c95df0">In the exported Premiere XML</text>
+    <text class="code" x="14" y="40">&lt;pathurl&gt;file:///Users/brian/Documents/sasha/data/incidents/&lt;id&gt;/originals/MED_021.mp4&lt;/pathurl&gt;</text>
+  </g>
+
+  <!-- arrows -->
+  <line class="arrow" x1="340" y1="112" x2="368" y2="112" marker-end="url(#arr12)"/>
+  <line class="arrow" x1="450" y1="128" x2="450" y2="170" marker-end="url(#arr12)"/>
+  <line class="arrow" x1="290" y1="238" x2="290" y2="252" marker-end="url(#arr12)"/>
+</svg>

@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 220" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <style>
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .pending { fill: #5e5e6b; opacity: 0.4; }
+      .processing { fill: #3e63dd; }
+      .ready { fill: #46a758; }
+      .failed { fill: #e5484d; }
+      .key { font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 10px; fill: #aaa; }
+    </style>
+  </defs>
+  <rect width="720" height="220" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="26">The 9-segment strip on each video row</text>
+  <text class="sub" x="20" y="44">One segment per ingest stage, in pipeline order. Hover for progress %, error message, or "ready".</text>
+
+  <!-- Strip example -->
+  <g transform="translate(20, 70)">
+    <!-- 9 segments, each 60w with 4 gap (last few in different states) -->
+    <rect class="ready" width="60" height="14" x="0"   y="0" rx="2"/>
+    <rect class="ready" width="60" height="14" x="64"  y="0" rx="2"/>
+    <rect class="ready" width="60" height="14" x="128" y="0" rx="2"/>
+    <rect class="ready" width="60" height="14" x="192" y="0" rx="2"/>
+    <rect class="ready" width="60" height="14" x="256" y="0" rx="2"/>
+    <rect class="processing" width="60" height="14" x="320" y="0" rx="2"/>
+    <rect class="failed"     width="60" height="14" x="384" y="0" rx="2"/>
+    <rect class="pending"    width="60" height="14" x="448" y="0" rx="2"/>
+    <rect class="pending"    width="60" height="14" x="512" y="0" rx="2"/>
+
+    <text class="key" x="0"   y="34">hash</text>
+    <text class="key" x="64"  y="34">probe</text>
+    <text class="key" x="128" y="34">proxy</text>
+    <text class="key" x="192" y="34">wf_1s</text>
+    <text class="key" x="256" y="34">th_1s</text>
+    <text class="key" x="320" y="34">wf_100</text>
+    <text class="key" x="384" y="34">wf_10</text>
+    <text class="key" x="448" y="34">th_5f</text>
+    <text class="key" x="512" y="34">motion</text>
+  </g>
+
+  <!-- Legend -->
+  <g transform="translate(20, 130)">
+    <rect class="ready" width="20" height="12" rx="2"/>
+    <text class="sub" x="28" y="10">ready</text>
+
+    <rect class="processing" width="20" height="12" x="100" rx="2"/>
+    <text class="sub" x="128" y="10">processing — hover shows %</text>
+
+    <rect class="failed" width="20" height="12" x="320" rx="2"/>
+    <text class="sub" x="348" y="10">failed — hover shows ffmpeg error</text>
+
+    <rect class="pending" width="20" height="12" x="0" y="32" rx="2"/>
+    <text class="sub" x="28" y="42">pending — not yet enqueued</text>
+  </g>
+
+  <text class="sub" x="20" y="200">A red segment means a job failed. Open the diagnostic API to see the ffmpeg stderr (Appendix B).</text>
+</svg>

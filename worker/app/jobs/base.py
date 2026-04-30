@@ -58,6 +58,42 @@ class JobContext:
 JobHandler = Callable[[JobContext], Awaitable[None]]
 
 
+# ffmpeg sometimes emits very long stderr "lines" — progress updates use \r
+# rather than \n, and a long-running job can accumulate >64 KiB before the
+# next \n. asyncio's StreamReader defaults to a 64 KiB limit, after which
+# readline() raises LimitOverrunError. Bump the pipe limit so the common
+# case never trips it; read_pipe_line() below also catches the exception
+# defensively so a pathological run can't crash the drain task and stall
+# the subprocess on a full pipe.
+SUBPROCESS_PIPE_LIMIT = 10 * 1024 * 1024  # 10 MiB
+
+
+async def read_pipe_line(reader: asyncio.StreamReader) -> bytes:
+    """Drop-in replacement for ``StreamReader.readline()`` that survives
+    LimitOverrunError without losing the buffered bytes.
+
+    Implemented on top of ``readuntil`` rather than ``readline``: the latter
+    re-raises LimitOverrunError as a ``ValueError`` and clears the buffer in
+    the process, so the stalled drain bytes would be silently dropped.
+    ``readuntil`` leaves the buffer intact, letting us drain the over-limit
+    chunk via ``read(consumed)`` and return it as one synthetic "line".
+
+    At EOF returns ``b""`` (matching ``readline``'s contract); a partial line
+    at EOF is returned in full.
+    """
+    try:
+        return await reader.readuntil(b"\n")
+    except asyncio.IncompleteReadError as exc:
+        # EOF before a newline. Could be empty (true EOF) or the trailing
+        # un-terminated line. Caller treats empty as EOF either way.
+        return exc.partial
+    except asyncio.LimitOverrunError as exc:
+        # Buffer hit the limit before any newline. Drain exactly the bytes
+        # that have been scanned so the next call resumes cleanly instead of
+        # re-raising on the same prefix.
+        return await reader.read(exc.consumed)
+
+
 _HANDLERS: dict[JobKind, JobHandler] = {}
 
 
@@ -97,6 +133,7 @@ async def stream_subprocess(
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        limit=SUBPROCESS_PIPE_LIMIT,
     )
 
     stderr_chunks: list[str] = []
@@ -104,7 +141,7 @@ async def stream_subprocess(
     async def drain_stderr() -> None:
         assert proc.stderr is not None
         while True:
-            line = await proc.stderr.readline()
+            line = await read_pipe_line(proc.stderr)
             if not line:
                 break
             decoded = line.decode("utf-8", errors="replace")

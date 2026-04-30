@@ -21,7 +21,7 @@ const STATUS_BG: Record<JobStatus, string> = {
 };
 
 /**
- * Nine-segment progress strip. One segment per JobKind in canonical order.
+ * Progress strip with one segment per JobKind in canonical order.
  * Hover to see kind + status + error.
  */
 export function IngestStrip({ jobs, className }: IngestStripProps) {
@@ -75,8 +75,9 @@ export function IngestStrip({ jobs, className }: IngestStripProps) {
   );
 }
 
-/** Aggregate readiness pill: "Ready" / "Ingesting N/9" / "Failed". */
+/** Aggregate readiness pill: "Ready" / "Ingesting N/M" / "Failed". */
 export function IngestSummary({ jobs }: { jobs: JobRead[] }) {
+  const total = JOB_KINDS_DISPLAY_ORDER.length;
   const readyCount = jobs.filter((j) => j.status === "ready").length;
   const failed = jobs.find((j) => j.status === "failed");
   if (failed) {
@@ -85,12 +86,12 @@ export function IngestSummary({ jobs }: { jobs: JobRead[] }) {
   if (jobs.length === 0) {
     return <span className="text-ink-tertiary">Queued…</span>;
   }
-  if (readyCount === 9) {
+  if (readyCount === total) {
     return <span className="text-status-ready">Ready</span>;
   }
   return (
     <span className="text-ink-secondary font-mono">
-      Ingesting {readyCount}/9
+      Ingesting {readyCount}/{total}
     </span>
   );
 }

@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <marker id="arr7" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7aa7ff"/>
+    </marker>
+    <style>
+      .key { fill: #14181f; stroke: #7aa7ff; stroke-width: 1.4; }
+      .key-text { fill: #e6e6e6; font-family: ui-monospace, SF Mono, Menlo, monospace; font-weight: 700; }
+      .state { fill: #14181f; stroke: #2e2e2e; stroke-width: 1.2; }
+      .pending { fill: #1f1209; stroke: #f59e0b; stroke-width: 1.4; }
+      .point { fill: #1f1009; stroke: #ef4444; stroke-width: 1.4; }
+      .seg { fill: #0c1c2c; stroke: #3b82f6; stroke-width: 1.4; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .arrow { stroke: #7aa7ff; stroke-width: 1.4; fill: none; }
+    </style>
+  </defs>
+  <rect width="720" height="320" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Creating markers from the keyboard</text>
+  <text class="sub" x="20" y="40">Three keys, two outcomes. Esc cancels a pending in-point.</text>
+
+  <!-- POINT FLOW -->
+  <text class="lbl" x="40" y="100" fill="#ef4444">Point</text>
+  <g transform="translate(40, 120)">
+    <rect class="key" x="0" y="0" width="48" height="40" rx="6"/>
+    <text class="key-text" x="24" y="26" text-anchor="middle">M</text>
+
+    <line class="arrow" x1="60" y1="20" x2="140" y2="20" marker-end="url(#arr7)"/>
+
+    <rect class="point" x="150" y="0" width="220" height="40" rx="6"/>
+    <text class="lbl" x="260" y="24" text-anchor="middle" fill="#ef4444">point at playhead</text>
+
+    <text class="sub" x="380" y="24">already saved · auto-selected</text>
+  </g>
+
+  <!-- SEGMENT FLOW -->
+  <text class="lbl" x="40" y="200" fill="#3b82f6">Segment</text>
+  <g transform="translate(40, 220)">
+    <rect class="key" x="0" y="0" width="48" height="40" rx="6"/>
+    <text class="key-text" x="24" y="26" text-anchor="middle">I</text>
+
+    <line class="arrow" x1="60" y1="20" x2="120" y2="20" marker-end="url(#arr7)"/>
+
+    <rect class="pending" x="130" y="0" width="160" height="40" rx="6"/>
+    <text class="key-text" x="210" y="20" text-anchor="middle" fill="#f59e0b" font-weight="700">pending in-point</text>
+    <text class="sub" x="210" y="34" text-anchor="middle">marker not yet created</text>
+
+    <line class="arrow" x1="300" y1="20" x2="380" y2="20" marker-end="url(#arr7)"/>
+
+    <rect class="key" x="390" y="0" width="48" height="40" rx="6"/>
+    <text class="key-text" x="414" y="26" text-anchor="middle">O</text>
+
+    <line class="arrow" x1="450" y1="20" x2="510" y2="20" marker-end="url(#arr7)"/>
+
+    <rect class="seg" x="520" y="0" width="160" height="40" rx="6"/>
+    <text class="lbl" x="600" y="24" text-anchor="middle" fill="#3b82f6">segment in→out</text>
+  </g>
+
+  <!-- escape note -->
+  <g transform="translate(40, 280)">
+    <rect class="key" x="0" y="0" width="48" height="22" rx="4"/>
+    <text class="key-text" x="24" y="16" text-anchor="middle" font-size="10">Esc</text>
+    <text class="sub" x="60" y="14">while a pending in-point is set: cancels it. While a marker is selected: deselects it.</text>
+  </g>
+</svg>

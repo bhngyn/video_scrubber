@@ -69,6 +69,7 @@ async def create_category(
         slug=slug,
         label=payload.label.strip(),
         color=payload.color,
+        icon=payload.icon,
         sort_order=sort_order,
     )
     session.add(category)
@@ -98,6 +99,10 @@ async def update_category(
         new_color = data["color"]
         category.color = new_color
         color_changed = True
+    if "icon" in data:
+        # null intentionally clears the icon; empty string normalises to null.
+        raw = data["icon"]
+        category.icon = raw if raw else None
     if "sort_order" in data and data["sort_order"] is not None:
         category.sort_order = data["sort_order"]
 

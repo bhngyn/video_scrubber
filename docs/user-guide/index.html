@@ -1,0 +1,833 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Sasha — User Guide</title>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<!-- ============================================================
+                            COVER
+     ============================================================ -->
+<section class="cover">
+    <img class="mark" src="figures/00-cover-mark.svg" alt="Sasha"/>
+    <h1>User Guide</h1>
+    <div class="subtitle">A walk-through for investigators — every feature, every shortcut.</div>
+    <div class="meta">
+        Self-hosted video investigation tool.<br/>
+        Originals are evidence and are never modified.<br/>
+        <span class="muted">Version 1 · last reviewed 2026-04-29</span>
+    </div>
+</section>
+
+<!-- ============================================================
+                            TABLE OF CONTENTS
+     ============================================================ -->
+<section class="toc">
+    <h2>Contents</h2>
+    <ol>
+        <li><span class="num">1</span><a href="#ch1">What Sasha is, and the rules it never breaks</a></li>
+        <li><span class="num">2</span><a href="#ch2">First-time setup</a></li>
+        <li><span class="num">3</span><a href="#ch3">Incidents — your case folders</a></li>
+        <li><span class="num">4</span><a href="#ch4">Ingest — getting footage in</a></li>
+        <li><span class="num">5</span><a href="#ch5">The video review page</a></li>
+        <li><span class="num">6</span><a href="#ch6">Markers — points and segments</a></li>
+        <li><span class="num">7</span><a href="#ch7">Keyboard shortcuts reference</a></li>
+        <li><span class="num">8</span><a href="#ch8">Multi-camera sync</a></li>
+        <li><span class="num">9</span><a href="#ch9">Scene matching and moments</a></li>
+        <li><span class="num">10</span><a href="#ch10">Assemblies — building a cut</a></li>
+        <li><span class="num">11</span><a href="#ch11">Export to Premiere</a></li>
+        <li><span class="num">12</span><a href="#ch12">Settings</a></li>
+        <li><span class="num">13</span><a href="#ch13">Command palette</a></li>
+        <li><span class="num">A</span><a href="#appA">Optional: Apple Silicon hardware acceleration</a></li>
+        <li><span class="num">B</span><a href="#appB">Troubleshooting</a></li>
+        <li><span class="num">C</span><a href="#appC">Hard rules at a glance</a></li>
+    </ol>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 1
+     ============================================================ -->
+<section class="chapter" id="ch1" data-title="What Sasha is">
+    <h1 class="chapter-title"><span class="num">Chapter 1</span>What Sasha is</h1>
+    <p class="lede">Sasha is a self-hosted tool for working with the video that comes in during an
+    investigation. You ingest footage, explore it with NLE-style controls, mark what
+    matters, and hand the result to Premiere as an XML cut.</p>
+
+    <h2>The mental model</h2>
+    <p>Every piece of work in Sasha lives inside an <strong>incident</strong> — your case folder.
+    An incident holds one or more <strong>videos</strong>, the <strong>markers</strong> you drop on them, optional
+    <strong>sync groups</strong> that align angles to a shared timeline, and optional
+    <strong>assemblies</strong> that arrange clips into a cut. When you're ready, an incident exports
+    as a Premiere XML that points at the original files on your disk.</p>
+
+    <p>Behind the scenes Sasha keeps a strict separation between <em>originals</em> — the source
+    files you ingested — and <em>derived assets</em> like proxies, waveforms, thumbnails, and
+    motion data. Derived assets are disposable and regenerated on demand. Originals are
+    evidence.</p>
+
+    <figure class="full">
+        <img src="figures/01-storage-tree.svg" alt="Storage layout"/>
+        <figcaption><span class="fignum">Fig 1.1</span>
+            Sasha's data directory. Everything in <code>originals/</code> is treated as evidence
+            and never written. Everything in <code>derived/</code> is regenerable.</figcaption>
+    </figure>
+
+    <h2>The rules Sasha enforces</h2>
+    <p>You don't need to memorize this list — it's how Sasha is built — but knowing it
+    helps you trust what's happening to your evidence.</p>
+
+    <div class="callout rule">
+        <strong>Hard rules</strong>
+        <ol>
+            <li><strong>Originals are never modified.</strong> No re-encode, rename, or move. All processing reads the original and writes only to <code>derived/</code>.</li>
+            <li><strong>Hash before anything else.</strong> A SHA-256 is taken on ingest. If the hash fails, the video is rejected.</li>
+            <li><strong>Frame number is the source of truth.</strong> Markers store both frames and seconds, but on conflict the frame wins. Premiere export uses frames.</li>
+            <li><strong>Derived assets are disposable.</strong> Anything in <code>derived/</code> can be regenerated. Don't rely on it being irrecoverable.</li>
+            <li><strong>No network calls during ingest or playback.</strong> This is a local tool. Nothing leaves your machine.</li>
+        </ol>
+    </div>
+
+    <p>Appendix C has the same list as a one-page reference you can hand to a colleague.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 2
+     ============================================================ -->
+<section class="chapter" id="ch2" data-title="First-time setup">
+    <h1 class="chapter-title"><span class="num">Chapter 2</span>First-time setup</h1>
+    <p class="lede">The full setup walk-through is in <code>instructions.txt</code> alongside the project. This
+    chapter is the one-page summary so you know what's happening when something is.</p>
+
+    <h2>What you need installed</h2>
+    <ul>
+        <li><strong>Docker Desktop</strong> — runs the four containers Sasha is built from.</li>
+        <li><strong>A folder of source videos</strong> — anywhere on disk. You'll point Sasha at it.</li>
+    </ul>
+    <p>That's it. There's no separate database server, no cloud account, no signing key.</p>
+
+    <h2>Configure two paths</h2>
+    <p>Copy <code>.env.example</code> to <code>.env</code> in the project folder and fill in two things:</p>
+
+    <table>
+        <thead><tr><th style="width:35%">Variable</th><th>What it points at</th></tr></thead>
+        <tbody>
+            <tr><td><code>TEST_VIDEOS_DIR</code></td><td>The folder on your Mac that holds your source videos. Sasha bind-mounts it read-only into the worker container so you can register clips without uploading them through the browser.</td></tr>
+            <tr><td><code>HOST_DATA_ROOT</code></td><td>The absolute path of <code>./data</code> in the project. This is the host-side path Sasha writes into Premiere XML so Premiere can find your originals when it opens the file.</td></tr>
+        </tbody>
+    </table>
+
+    <h2>Start it</h2>
+    <pre><code>cd /path/to/sasha
+docker compose up --build</code></pre>
+    <p>Sasha is now reachable at <code>http://localhost:666</code>. The first time, the build downloads
+    base images and may take a few minutes; subsequent starts are quick.</p>
+
+    <figure class="full">
+        <img src="figures/02-system-overview.svg" alt="Container layout"/>
+        <figcaption><span class="fignum">Fig 2.1</span>
+            What's running. Your browser talks to nginx; nginx fronts the API and serves
+            derived media. The worker handles ffmpeg jobs in the background.</figcaption>
+    </figure>
+
+    <div class="callout tip">
+        <strong>Tip</strong>
+        Once the stack is up, <code>docker compose logs -f worker</code> in another terminal lets you
+        watch ingest jobs as they run. The structured JSON logs go through <code>jq</code> nicely.
+    </div>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 3
+     ============================================================ -->
+<section class="chapter" id="ch3" data-title="Incidents">
+    <h1 class="chapter-title"><span class="num">Chapter 3</span>Incidents — your case folders</h1>
+    <p class="lede">An incident groups everything related to one investigation. Most of your time in
+    Sasha happens inside one.</p>
+
+    <h2>Creating an incident</h2>
+    <p>From the home page, click <strong>+ New Incident</strong>. Give it a name (free-form), an optional
+    case number, and an investigator handle if you want one. You can edit any of these
+    later from the incident's detail page.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/incidents-list.png" alt="Incidents list"/></div>
+        <figcaption><span class="fignum">Fig 3.1</span> The home page lists every incident with
+            a video count and creation time.</figcaption>
+    </figure>
+
+    <h2>The incident detail page</h2>
+    <p>Click an incident to open it. The page splits into two columns. The left column has
+    three tabs — <strong>Timeline</strong>, <strong>Moments</strong>, and <strong>Markers</strong> — that change what you're looking at
+    across the whole incident. The right rail shows the videos, sync groups, and
+    assemblies that belong to it, plus an inspector when something is selected.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/incident-overview-full.png" alt="Incident page"/></div>
+        <figcaption><span class="fignum">Fig 3.2</span> The incident page. The Timeline tab is
+            the default; sync groups are shown stacked at the top, standalone videos below.</figcaption>
+    </figure>
+
+    <p>From here you can:</p>
+    <ul>
+        <li><strong>Open a video</strong> by clicking it in the right rail or in the <em>Markers</em> table.</li>
+        <li><strong>Open a sync group</strong> via the <em>Manage</em> button next to it in the right rail.</li>
+        <li><strong>Build an assembly</strong> from the <em>Assemblies</em> section.</li>
+        <li><strong>Deliver</strong> — export Premiere XML — from the bottom-right button.</li>
+    </ul>
+
+    <p>The incident's notes field at the bottom of the page is autosaved as you type. There's
+    no manual save anywhere in Sasha.</p>
+
+    <div class="callout">
+        <strong>About deletion</strong>
+        Deleting an incident from this page removes its database rows and derived assets.
+        It does <strong>not</strong> touch any file in your <code>TEST_VIDEOS_DIR</code> — your originals are
+        untouched. Anything you uploaded through the browser, however, lives only inside
+        Sasha and will be deleted with the incident.
+    </div>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 4
+     ============================================================ -->
+<section class="chapter" id="ch4" data-title="Ingest">
+    <h1 class="chapter-title"><span class="num">Chapter 4</span>Ingest — getting footage in</h1>
+    <p class="lede">Two ways to add a video to an incident: upload it through the browser, or point at
+    a file already in <code>TEST_VIDEOS_DIR</code>. They produce identical results.</p>
+
+    <h2>Upload through the browser</h2>
+    <p>On an incident page, expand the <em>Ingest</em> section in the right rail and drop a file
+    on the dashed area, or click <em>Browse</em>. Multiple files at once are fine. Sasha reads
+    each file once on ingest to compute its hash, then leaves it alone.</p>
+
+    <h2>Pick from <code>TEST_VIDEOS_DIR</code></h2>
+    <p>The same panel has a <em>Browse</em> button that opens a folder tree of everything Sasha
+    can see in your <code>TEST_VIDEOS_DIR</code>. Tick the videos you want and click <em>Register
+    selected</em>. This route is faster than upload because Sasha hardlinks rather than copies
+    — there's no second copy on disk.</p>
+
+    <h2>What happens next</h2>
+    <p>When a video is registered, Sasha enqueues a sequence of nine ingest jobs. They run
+    in order; earlier jobs unlock UI features and later jobs add resolution to the
+    timeline.</p>
+
+    <figure class="full">
+        <img src="figures/03-ingest-pipeline.svg" alt="Ingest pipeline"/>
+        <figcaption><span class="fignum">Fig 4.1</span> The nine ingest stages. <em>hash</em> and <em>probe</em>
+            are required — if either fails the video is rejected. The rest unlock UI features
+            as they complete.</figcaption>
+    </figure>
+
+    <h2>The 9-segment progress strip</h2>
+    <p>Each video row on the incident page shows a coloured strip with one segment per job.
+    Glancing at it tells you how far ingest has progressed.</p>
+
+    <figure class="full">
+        <img src="figures/04-ingest-strip.svg" alt="Ingest strip states"/>
+        <figcaption><span class="fignum">Fig 4.2</span> The 9-segment ingest strip. Hover any
+            segment for progress percent or, if it's red, the ffmpeg error that caused the
+            failure.</figcaption>
+    </figure>
+
+    <h2>Reading the colors</h2>
+    <dl class="shortcuts">
+        <dt><span class="swatch" style="background:#46a758"></span></dt>
+        <dd><strong>green</strong> — ready</dd>
+        <dt><span class="swatch" style="background:#3e63dd"></span></dt>
+        <dd><strong>blue, pulsing</strong> — processing (hover for percent)</dd>
+        <dt><span class="swatch" style="background:#e5484d"></span></dt>
+        <dd><strong>red</strong> — failed (hover for the ffmpeg message)</dd>
+        <dt><span class="swatch" style="background:#5e5e6b;opacity:.4;border-color:#666"></span></dt>
+        <dd><strong>gray</strong> — pending, not yet enqueued</dd>
+    </dl>
+
+    <div class="callout">
+        <strong>You don't have to wait</strong>
+        Once <em>probe</em> is green, the video appears in the UI. Once <em>proxy</em> is green, you can play
+        and scrub it. Markers and exports work even before every later stage finishes —
+        the timeline just keeps getting richer behind the scenes.
+    </div>
+
+    <h2>If a job fails</h2>
+    <p>Most failures come from corrupt source files or unusual codecs. The red segment in
+    the strip surfaces the exact ffmpeg error. To retry without re-uploading:</p>
+    <pre><code>curl -X POST http://localhost:666/api/_diag/jobs/&lt;job_id&gt;/requeue</code></pre>
+    <p>The diagnostic API is covered in Appendix B.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 5
+     ============================================================ -->
+<section class="chapter" id="ch5" data-title="The video review page">
+    <h1 class="chapter-title"><span class="num">Chapter 5</span>The video review page</h1>
+    <p class="lede">This is where investigators spend most of their time. One video, full controls,
+    every keyboard shortcut wired up.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/videoreview-full.png" alt="Video review"/></div>
+        <figcaption><span class="fignum">Fig 5.1</span> Video review at rest. Markers panel on
+            the left, player and timeline in the middle, edit panel on the right.</figcaption>
+    </figure>
+
+    <h2>The player</h2>
+    <p>The player uses the <em>proxy</em>, not the original — a 720p H.264 file sized for fast
+    seeking. The frame you see is the proxy frame, but its frame number maps 1:1 to the
+    original. Anything you mark refers back to the original's frame number.</p>
+
+    <p>Standard NLE controls:</p>
+    <ul>
+        <li><kbd>Space</kbd> — play / pause</li>
+        <li><kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> — reverse, pause, forward. Repeat <kbd>L</kbd> for faster.</li>
+        <li><kbd>,</kbd> <kbd>.</kbd> — frame back / forward</li>
+        <li><kbd>←</kbd> <kbd>→</kbd> — ±1 second; with <kbd>Shift</kbd>, ±10 seconds</li>
+    </ul>
+    <p>The speed selector above the timeline lets you pick 0.25× through 16×. Pitch is
+    preserved at every speed.</p>
+
+    <h2>The timeline</h2>
+    <p>The timeline lives below the player and is built up of stacked lanes. Each lane
+    visualises a different layer of information about the video at the current zoom.</p>
+
+    <figure class="full">
+        <img src="figures/05-timeline-anatomy.svg" alt="Timeline anatomy"/>
+        <figcaption><span class="fignum">Fig 5.2</span> The five timeline lanes. Top to bottom:
+            ruler, thumbnails, audio waveform, motion, markers. The yellow line is the
+            playhead.</figcaption>
+    </figure>
+
+    <h2>Tier swap</h2>
+    <p>Thumbnails and waveforms have multiple resolutions ingested. As you zoom in, Sasha
+    automatically swaps to a finer tier — 1-second thumbs become 5-frame thumbs; 1-second
+    waveform peaks become 100ms peaks, then 10ms peaks. You don't toggle this manually;
+    it just happens, and is flicker-free because the next-finer tier is preloaded.</p>
+
+    <h2>Zooming and panning</h2>
+    <p>Mouse wheel over the timeline zooms in and out around the cursor. Click anywhere
+    on the ruler or any lane to seek to that frame. The viewport persists between
+    sessions per video.</p>
+
+    <h2>The status strip</h2>
+    <p>The thin row at the very bottom of the timeline shows the video's duration, total
+    frame count, FPS, and a one-line shortcut hint. It's also where the autosave status
+    of marker edits surfaces.</p>
+
+    <h2>The witnesses strip</h2>
+    <p>Above the timeline, a horizontal strip shows thumbnails from <em>other</em> videos in this
+    incident that scene-match the current frame. That's how you find the same moment
+    captured from another camera. Click a thumbnail to seek there in this video; shift-click
+    to open a multi-angle player with all witnesses on screen at once.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 6
+     ============================================================ -->
+<section class="chapter" id="ch6" data-title="Markers">
+    <h1 class="chapter-title"><span class="num">Chapter 6</span>Markers — points and segments</h1>
+    <p class="lede">Markers are the unit of investigation work in Sasha. They survive into the Premiere
+    export and into reports.</p>
+
+    <h2>Two kinds</h2>
+    <p>A <strong>point marker</strong> sits on one frame — useful for "this is when the subject entered
+    the frame". A <strong>segment marker</strong> covers a range — useful for "this is the verbal
+    exchange we want as a clip".</p>
+
+    <figure class="full">
+        <img src="figures/06-point-vs-segment.svg" alt="Point vs segment"/>
+        <figcaption><span class="fignum">Fig 6.1</span> Point markers store one frame. Segment
+            markers store an in-frame and an out-frame.</figcaption>
+    </figure>
+
+    <h2>Creating them</h2>
+    <p>Three keys do the work. <kbd>M</kbd> drops a point marker at the playhead — instant. For a
+    segment, hit <kbd>I</kbd> at the in-point and then <kbd>O</kbd> at the out-point. Between <kbd>I</kbd> and
+    <kbd>O</kbd> the marker is in a "pending" state — the toolbar above the timeline shows the
+    pending in-frame so you know it's waiting on you. <kbd>Esc</kbd> cancels.</p>
+
+    <figure class="full">
+        <img src="figures/07-marker-flow.svg" alt="Marker creation flow"/>
+        <figcaption><span class="fignum">Fig 6.2</span> Two flows: point in one keystroke,
+            segment in two.</figcaption>
+    </figure>
+
+    <h2>Editing them</h2>
+    <p>Click any marker — in the timeline lane, in the left-hand list, or in the marker
+    summary on the incident page — to select it. The right-hand panel becomes its
+    inspector. Label, description, category, and frame range are all editable inline,
+    and autosave on blur. The save indicator in the status strip turns from <em>idle</em> to
+    <em>saving</em> to <em>saved</em>.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/marker-edit-panel.png" alt="Marker edit panel"/></div>
+        <figcaption><span class="fignum">Fig 6.3</span> The right edit panel for a segment
+            marker. Note the duration is computed for you; you can edit either end and the
+            duration follows.</figcaption>
+    </figure>
+
+    <h2>Categories — the marker palette</h2>
+    <p>Every marker belongs to a category. The default categories are eight named colors,
+    matching common NLE conventions:</p>
+
+    <p>
+        <span class="swatch" style="background:#e5484d"></span>Red &nbsp;
+        <span class="swatch" style="background:#f76b15"></span>Orange &nbsp;
+        <span class="swatch" style="background:#ffb224"></span>Amber &nbsp;
+        <span class="swatch" style="background:#46a758"></span>Green &nbsp;
+        <span class="swatch" style="background:#4cc9f0"></span>Cyan &nbsp;
+        <span class="swatch" style="background:#3e63dd"></span>Blue &nbsp;
+        <span class="swatch" style="background:#8e4ec6"></span>Violet &nbsp;
+        <span class="swatch" style="background:#e93d82"></span>Pink
+    </p>
+
+    <p>You can rename, recolor, or add new categories on the Settings page (Chapter 12).
+    Editing a category's color updates every existing marker that uses it.</p>
+
+    <h2>Deleting them</h2>
+    <p>Select a marker and press <kbd>Del</kbd> or <kbd>Backspace</kbd>. There's also a trash button in the
+    edit panel. Deletion is immediate; there's no undo.</p>
+
+    <h2>Per-video summary on the incident page</h2>
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/incident-overview-full.png" alt="Incident page with marker summaries"/></div>
+        <figcaption><span class="fignum">Fig 6.4</span> The thin colored strip under each
+            video's filename shows every marker as a tick. Click one to deep-link straight to
+            that frame in the video review.</figcaption>
+    </figure>
+
+    <p>Behind the scenes, clicking a marker in this strip navigates to a URL like
+    <code>/incidents/.../videos/...?seek=900&amp;marker=...</code>. You can copy that URL and share
+    it — the player will open at that frame with that marker selected.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 7
+     ============================================================ -->
+<section class="chapter" id="ch7" data-title="Keyboard shortcuts">
+    <h1 class="chapter-title"><span class="num">Chapter 7</span>Keyboard shortcuts reference</h1>
+    <p class="lede">All the shortcuts in one place. The same list ships in the app as the
+    <kbd>?</kbd> overlay so you never have to leave the page to look one up.</p>
+
+    <figure class="full">
+        <img src="figures/08-keyboard-sheet.svg" alt="Keyboard reference"/>
+        <figcaption><span class="fignum">Fig 7.1</span> The full keyboard reference, organised
+            by surface.</figcaption>
+    </figure>
+
+    <h2>The in-app overlay</h2>
+    <p>Press <kbd>?</kbd> (Shift+/) anywhere in the video review surface to bring up the same
+    list. <kbd>Esc</kbd> closes it.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/shortcut-help-modal.png" alt="Shortcut overlay"/></div>
+        <figcaption><span class="fignum">Fig 7.2</span> The in-app shortcut overlay. It's
+            always one keypress away.</figcaption>
+    </figure>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 8
+     ============================================================ -->
+<section class="chapter" id="ch8" data-title="Multi-camera sync">
+    <h1 class="chapter-title"><span class="num">Chapter 8</span>Multi-camera sync</h1>
+    <p class="lede">When two or more videos cover the same moment from different angles, you can group
+    them, align them frame-accurately, and treat them as one timeline.</p>
+
+    <h2>The model</h2>
+    <p>A <strong>sync group</strong> contains one or more <strong>members</strong>. Each member is a video plus an
+    <em>offset_frames</em> value — the number of frames that video is ahead of (positive) or
+    behind (negative) the group's leader. The offset is what makes the lanes line up.</p>
+
+    <figure class="full">
+        <img src="figures/09-sync-offsets.svg" alt="Sync offset model"/>
+        <figcaption><span class="fignum">Fig 8.1</span> Three videos in a sync group. The
+            shared playhead crosses every lane at once; each lane is shifted by its
+            offset.</figcaption>
+    </figure>
+
+    <h2>Creating a sync group</h2>
+    <p>From the incident page's right rail, the <em>Sync groups</em> section has a + button. Pick
+    the videos you want as members. Don't worry about the offsets yet — they'll all start
+    at zero, which means every video's frame 0 lines up.</p>
+
+    <h2>Aligning the angles</h2>
+    <p>Click <em>Manage</em> on the sync group to open the Sync Review page. You'll see one tile
+    per member at the top and a stack of lanes below.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/syncreview-page.png" alt="Sync review"/></div>
+        <figcaption><span class="fignum">Fig 8.2</span> Sync Review. Tiles share a common
+            playhead; lanes show each video's markers side-by-side.</figcaption>
+    </figure>
+
+    <h2>Two ways to align</h2>
+    <ol>
+        <li><strong>Snap by markers.</strong> Drop a marker on each lane at the same real-world moment
+        (e.g. the audible clap, the same flash). Then click one marker on the leader,
+        click the matching marker on a follower, and Sasha computes the offset.</li>
+        <li><strong>Nudge.</strong> Select a follower lane and use arrow keys to nudge the offset by 1
+        frame, 10 frames (with <kbd>Shift</kbd>), or a full second (with <kbd>Alt</kbd>).</li>
+    </ol>
+
+    <h2>What the export does with this</h2>
+    <p>When you export Premiere XML, a sync group becomes a multi-track sequence with
+    each member on its own video track, offsets applied. You can open it in Premiere and
+    convert it to a multi-camera source clip if you want camera-switching.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 9
+     ============================================================ -->
+<section class="chapter" id="ch9" data-title="Scene matching and moments">
+    <h1 class="chapter-title"><span class="num">Chapter 9</span>Scene matching and moments</h1>
+    <p class="lede">When ingest is done, Sasha computes a <em>perceptual hash</em> per frame across every
+    video in an incident. Frames that look the same get the same hash — that's how it
+    knows to cluster them.</p>
+
+    <figure class="full">
+        <img src="figures/10-phash-distance.svg" alt="Perceptual hash distance"/>
+        <figcaption><span class="fignum">Fig 9.1</span> Two frames, two perceptual hashes. The
+            number of differing bits is the distance.</figcaption>
+    </figure>
+
+    <h2>Where this shows up</h2>
+
+    <h3>The witnesses strip on the video page</h3>
+    <p>Above the timeline on Video Review, the witnesses strip shows the closest matching
+    frames in <em>other</em> videos at the playhead's current position. As you scrub, this strip
+    updates. Click to seek; shift-click for multi-angle.</p>
+
+    <h3>The Moments tab on the incident page</h3>
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/caseboard-moments.png" alt="Moments tab"/></div>
+        <figcaption><span class="fignum">Fig 9.2</span> The Moments tab lists scene clusters.
+            Each row shows one cluster and the videos that contributed witness frames.</figcaption>
+    </figure>
+
+    <h2>Reading confidence pips</h2>
+    <p>Each witness has a small confidence pip telling you how close the match is, by
+    Hamming distance:</p>
+    <ul>
+        <li><strong>Solid</strong> — distance ≤ 4. Treat as the same scene.</li>
+        <li><strong>Hollow</strong> — distance ≤ 8. Probably the same scene; worth a glance.</li>
+        <li><strong>Faint</strong> — distance &gt; 8. Possible match; expect false positives.</li>
+    </ul>
+
+    <h2>What this is not</h2>
+    <p>Perceptual hashing matches the <em>look</em> of frames, not their content. Two unrelated
+    sunsets will match. Two shots of the same person from different angles probably won't.
+    Use it as a hint for where to look, not as a finding.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 10
+     ============================================================ -->
+<section class="chapter" id="ch10" data-title="Assemblies">
+    <h1 class="chapter-title"><span class="num">Chapter 10</span>Assemblies — building a cut</h1>
+    <p class="lede">When you're ready to hand a cut to Premiere, you can build it inside Sasha first.
+    An <em>assembly</em> is a multi-track timeline of clips drawn from the incident's videos.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/assembly-builder.png" alt="Assembly builder"/></div>
+        <figcaption><span class="fignum">Fig 10.1</span> Assembly Builder. Sources on the left,
+            sequence in the middle, selected-clip inspector on the right.</figcaption>
+    </figure>
+
+    <h2>The three panes</h2>
+    <ul>
+        <li><strong>Source clips (left).</strong> Each video is collapsible. Inside, every segment marker
+        is a draggable chip. There's also a "use whole video" affordance for adding a
+        full clip.</li>
+        <li><strong>Timeline (center).</strong> Stacked tracks. Drag a chip onto a track to add it as a clip.
+        The clip respects the segment marker's in/out frames.</li>
+        <li><strong>Selected clip (right).</strong> Edit label and trim in/out. Visible only when a clip
+        is selected.</li>
+    </ul>
+
+    <figure class="full">
+        <img src="figures/11-assembly-tracks.svg" alt="Assembly tracks"/>
+        <figcaption><span class="fignum">Fig 10.2</span> Tracks stack: V1 plays over V0.</figcaption>
+    </figure>
+
+    <h2>Editing clips with the keyboard</h2>
+    <p>Once a clip is selected, you can move it around without the mouse:</p>
+    <dl class="shortcuts">
+        <dt><kbd>←</kbd> <kbd>→</kbd></dt><dd>Move clip ±1 frame</dd>
+        <dt><kbd>Shift</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>±10 frames</dd>
+        <dt><kbd>Alt</kbd> + <kbd>←</kbd> <kbd>→</kbd></dt><dd>±1 second</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd></dt><dd>Move to track above / below</dd>
+        <dt><kbd>Del</kbd></dt><dd>Remove the clip</dd>
+        <dt><kbd>Esc</kbd></dt><dd>Deselect</dd>
+    </dl>
+
+    <h2>Sequence frame rate</h2>
+    <p>Each assembly has a frame rate set on creation. Common rates are pre-populated
+    (23.976, 24, 25, 29.97, 30, 50, 59.94, 60). The assembly's frame rate determines the
+    Premiere sequence frame rate; sources that don't match are speed-conformed by Premiere
+    on import per its normal rules.</p>
+
+    <h2>Overlap is enforced</h2>
+    <p>You can't drop two clips that occupy the same range on the same track. Sasha rejects
+    overlap on the server side. To stack two clips at the same time, put them on different
+    tracks — V1 plays over V0.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 11
+     ============================================================ -->
+<section class="chapter" id="ch11" data-title="Export to Premiere">
+    <h1 class="chapter-title"><span class="num">Chapter 11</span>Export to Premiere</h1>
+    <p class="lede">When you're done with an incident — or any time you want a hand-off — the Deliver
+    page packages everything into a single Premiere XML.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/deliver-page.png" alt="Deliver page"/></div>
+        <figcaption><span class="fignum">Fig 11.1</span> The Deliver page. Pre-flight warnings
+            appear above the download button so nothing exports half-baked silently.</figcaption>
+    </figure>
+
+    <h2>What lands in the XML</h2>
+    <ul>
+        <li><strong>Standalone videos</strong> become single-clip sequences with their markers as Premiere chapter markers.</li>
+        <li><strong>Sync groups</strong> become multi-track sequences with offsets applied; you can convert one to a multi-camera source clip in Premiere.</li>
+        <li><strong>Assemblies</strong> become multi-track sequences with each clip placed where you placed it.</li>
+    </ul>
+
+    <h2>Pre-flight checks</h2>
+    <p>Before downloading, the page surfaces things you might want to fix:</p>
+    <ul>
+        <li>Videos still ingesting — the export will work but waveforms or thumbs may be incomplete.</li>
+        <li>Sync groups with all-zero offsets — Premiere will stack the clips with no real alignment.</li>
+        <li>Assemblies with no segments — they'd be empty sequences.</li>
+        <li>Markers on sync-grouped videos — these appear under the multi-camera sequence rather than a standalone clip.</li>
+    </ul>
+
+    <p>Each warning has a <em>Resolve</em> link that takes you to the place to fix it.</p>
+
+    <h2>Where the file points</h2>
+    <p>The XML's <code>&lt;pathurl&gt;</code> elements reference your <strong>originals</strong> — not the proxies.
+    That means Premiere needs to be able to read those files. Sasha rewrites the
+    container-internal path (<code>/data/...</code>) to your host path using <code>HOST_DATA_ROOT</code> from
+    your <code>.env</code>, so Premiere sees a path that resolves on your Mac.</p>
+
+    <figure class="full">
+        <img src="figures/12-export-path-rewrite.svg" alt="Path rewrite"/>
+        <figcaption><span class="fignum">Fig 11.2</span> The path rewrite in three steps. If
+            you ever see <code>/data/</code> in the exported XML, <code>HOST_DATA_ROOT</code> wasn't
+            set.</figcaption>
+    </figure>
+
+    <div class="callout">
+        <strong>If you move the data folder</strong>
+        Update <code>HOST_DATA_ROOT</code> and re-export. The XML you already exported still points at
+        the old path; just download a fresh one.
+    </div>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 12
+     ============================================================ -->
+<section class="chapter" id="ch12" data-title="Settings">
+    <h1 class="chapter-title"><span class="num">Chapter 12</span>Settings</h1>
+    <p class="lede">Settings is where you customise the marker palette and manage proxy storage.</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/settings-categories.png" alt="Settings page"/></div>
+        <figcaption><span class="fignum">Fig 12.1</span> The Settings page.</figcaption>
+    </figure>
+
+    <h2>Marker categories</h2>
+    <p>Every marker has a category. The default eight (red, orange, amber, green, cyan,
+    blue, violet, pink) match common NLE conventions, but you can rename them, change
+    their colors, reorder them, or add new ones.</p>
+
+    <p>Editing a color updates every existing marker that uses that category. There's no
+    confirmation prompt — Sasha trusts you. If you rename "Red" to "Subject" and pick a
+    new shade, every red marker in every incident updates.</p>
+
+    <h2>Storage</h2>
+    <p>The Storage section shows how much disk your proxy files are using and gives you a
+    "Nuke all proxies" button. This deletes every <code>proxy.mp4</code> on disk; the originals
+    are not touched (rule #1).</p>
+
+    <p>When would you do that? If you've finished delivering an incident and you're tight
+    on disk, you can free the proxy bytes. Sasha will regenerate them next time you open
+    a video — but it's not free; expect to wait while ffmpeg re-encodes.</p>
+</section>
+
+<!-- ============================================================
+                            CHAPTER 13
+     ============================================================ -->
+<section class="chapter" id="ch13" data-title="Command palette">
+    <h1 class="chapter-title"><span class="num">Chapter 13</span>Command palette</h1>
+    <p class="lede">When you don't know where something is, hit <kbd>⌘K</kbd> (or <kbd>Ctrl+K</kbd> on Linux/Windows).</p>
+
+    <figure class="full bordered">
+        <div class="screen"><img src="screenshots/command-palette-open.png" alt="Command palette"/></div>
+        <figcaption><span class="fignum">Fig 13.1</span> The command palette searches across
+            videos, markers, sync groups, assemblies, and moments.</figcaption>
+    </figure>
+
+    <h2>What it searches</h2>
+    <ul>
+        <li><strong>On an incident page</strong> — everything in that incident.</li>
+        <li><strong>On the home page</strong> — every incident's name and case number.</li>
+    </ul>
+
+    <p>Each result type has an icon — film for videos, pin for markers, layers for
+    assemblies, etc. Picking a marker takes you to the video review at that frame, with
+    the marker selected. Picking a video takes you to that video. Picking a sync group
+    or assembly opens its editor.</p>
+</section>
+
+<!-- ============================================================
+                            APPENDIX A
+     ============================================================ -->
+<section class="chapter appendix" id="appA" data-title="Apple Silicon acceleration">
+    <h1 class="chapter-title"><span class="num">Appendix A</span>Apple Silicon hardware acceleration</h1>
+    <p class="lede">Optional: roughly 5–8× faster proxy encoding on M-series Macs by running a small
+    proxy worker natively on the host instead of inside the container.</p>
+
+    <h2>Why this is even a thing</h2>
+    <p>Docker Desktop on macOS runs the Linux containers in a VM. The VM cannot reach the
+    Mac's Media Engine (the <code>h264_videotoolbox</code> ffmpeg encoder). So the in-container
+    proxy job uses libx264 — fine, just CPU-bound. A separate native worker on the host
+    can use videotoolbox and cut encode times sharply.</p>
+
+    <p>Everything except the proxy job stays in the container — hash, probe, waveform,
+    thumbs, motion. They don't benefit from videotoolbox.</p>
+
+    <h2>Enabling it</h2>
+    <ol>
+        <li>Install ffmpeg natively: <code>brew install ffmpeg</code>.</li>
+        <li>In <code>.env</code>, set <code>PROXY_MAX_CONCURRENCY=0</code>. This empties the in-container
+        proxy pool so the host worker has no competition.</li>
+        <li>Run <code>docker compose up -d worker</code> (not <code>restart</code>: <code>restart</code> won't pick up
+        the new env var).</li>
+        <li>Run the host worker:</li>
+    </ol>
+
+    <pre><code># Foreground — Ctrl-C to stop
+make proxy-worker
+
+# Or background — runs at login, restarts on crash
+make install-proxy-launchd</code></pre>
+
+    <h2>Disabling it</h2>
+    <pre><code>make uninstall-proxy-launchd       # if installed as launchd
+# then unset PROXY_MAX_CONCURRENCY in .env
+docker compose up -d worker</code></pre>
+
+    <p>The container's libx264 path takes over with no code changes.</p>
+
+    <div class="callout tip">
+        <strong>Trust your eyes</strong>
+        The videotoolbox proxy and the libx264 proxy are interchangeable — same resolution,
+        same all-intra structure, same audio. The player can't tell the difference. The
+        only knob worth tuning is <code>PROXY_VT_QUALITY</code> (1–100, higher is better; default 60
+        is roughly libx264 CRF 23 at 720p).
+    </div>
+</section>
+
+<!-- ============================================================
+                            APPENDIX B
+     ============================================================ -->
+<section class="chapter appendix" id="appB" data-title="Troubleshooting">
+    <h1 class="chapter-title"><span class="num">Appendix B</span>Troubleshooting</h1>
+    <p class="lede">When something goes wrong, here's the order to look.</p>
+
+    <h2>The diagnostic API</h2>
+    <p>Sasha ships a built-in diagnostic API at <code>/api/_diag/</code>. It's enabled by default
+    (<code>ENABLE_DIAGNOSTICS=1</code>). Some calls worth knowing:</p>
+
+    <pre><code># Health check — DB, ffmpeg, paths, job counts
+curl http://localhost:666/api/_diag/health/full | jq
+
+# 20 most recent jobs
+curl http://localhost:666/api/_diag/jobs | jq
+
+# One job's detail and ffmpeg stderr tail
+curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt; | jq
+
+# Re-run a failed (or stuck-processing) job
+curl -X POST http://localhost:666/api/_diag/jobs/&lt;job_id&gt;/requeue
+
+# What derived files actually exist for a video
+curl http://localhost:666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></pre>
+
+    <h2>Logs</h2>
+    <ul>
+        <li><code>./data/logs/backend.log</code> — backend's structured JSON logs.</li>
+        <li><code>./data/logs/worker.log</code> — worker's structured JSON logs.</li>
+        <li><code>./data/logs/jobs/&lt;job_id&gt;.log</code> — per-job ffmpeg stderr.</li>
+    </ul>
+    <p>All of these are JSON-per-line. Pipe through <code>jq</code>.</p>
+
+    <h2>Common situations</h2>
+
+    <h3>A video appears stuck on hash or probe</h3>
+    <p>Most often the source file is unreadable — bad mount, missing permissions on
+    <code>TEST_VIDEOS_DIR</code>, or genuinely corrupt. Check the job's error via the diag API.</p>
+
+    <h3>The proxy job fails on a VFR file</h3>
+    <p>Some body cameras produce variable-frame-rate output. Sasha forces CFR via
+    <code>-vsync cfr</code> already, but truly broken inputs may still fail. The job's ffmpeg
+    stderr will tell you what it tripped on.</p>
+
+    <h3>Premiere can't find the originals</h3>
+    <p>Almost always <code>HOST_DATA_ROOT</code> isn't set or doesn't match where the data folder
+    actually lives on your Mac. Open the exported XML in a text editor and look at one
+    <code>&lt;pathurl&gt;</code>; it should be a real path on your Mac, not a <code>/data/...</code> path.</p>
+
+    <h3>The frontend looks frozen mid-scrub</h3>
+    <p>The timeline is WebGL. If it stops painting, your tab probably went into the
+    background — Sasha pauses the renderer to save battery. Switch back to it.</p>
+
+    <h3>Disk fills up</h3>
+    <p>Proxies are the largest derived asset. Settings → Storage → "Nuke all proxies"
+    frees them; they regenerate on demand. Originals never touch <code>derived/</code>, so the
+    nuke is safe.</p>
+
+    <h2>When to ask for help</h2>
+    <p>Any time a job's ffmpeg stderr is opaque. Capture the output of:</p>
+    <pre><code>curl http://localhost:666/api/_diag/health/full
+curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
+    <p>...and include both. It's almost always enough.</p>
+</section>
+
+<!-- ============================================================
+                            APPENDIX C
+     ============================================================ -->
+<section class="chapter appendix" id="appC" data-title="Hard rules at a glance">
+    <h1 class="chapter-title"><span class="num">Appendix C</span>Hard rules at a glance</h1>
+    <p class="lede">One page. Hand to a colleague. Pin near the workstation.</p>
+
+    <div class="rules-card">
+        <h3>What Sasha guarantees</h3>
+        <ol>
+            <li><strong>Originals are never modified.</strong> Sasha never writes to, re-encodes, renames, or
+            moves files in <code>data/incidents/*/originals/</code>. All processing reads from
+            originals and writes only into <code>derived/&lt;video_id&gt;/</code>.</li>
+
+            <li><strong>Hash before anything else.</strong> A SHA-256 of the original is computed and stored
+            before any other ingest job runs. If hashing fails, the video is rejected.
+            The hash is immutable once stored.</li>
+
+            <li><strong>Frame number is the source of truth, not timestamp.</strong> Markers store both
+            frames and seconds, but on conflict the frame wins. Premiere XML export uses
+            frames. Source FPS is used exactly — no rounding.</li>
+
+            <li><strong>Derived assets are disposable, originals are not.</strong> Anything in
+            <code>derived/</code> can be regenerated from the original. Treat it that way.</li>
+
+            <li><strong>No network calls during ingest or playback.</strong> This is a local tool. No
+            telemetry, no CDN fetches, no external APIs at runtime.</li>
+        </ol>
+    </div>
+
+    <p class="muted small">If a future workflow ever seems to require touching an original,
+    that's a bug. Stop and check.</p>
+</section>
+
+</body>
+</html>

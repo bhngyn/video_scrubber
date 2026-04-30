@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 280" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <style>
+      .axis { stroke: #555; stroke-width: 1.5; }
+      .tick { stroke: #555; stroke-width: 1; }
+      .frame-num { fill: #aaa; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 10px; }
+      .point { fill: #e5484d; }
+      .seg { fill: #3e63dd; }
+      .seg-fill { fill: #3e63dd; opacity: 0.25; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .callout { fill: #6a8aa8; font-size: 11px; }
+    </style>
+  </defs>
+  <rect width="720" height="280" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Two marker kinds</text>
+  <text class="sub" x="20" y="40">A point sits on one frame. A segment runs from an in-frame to an out-frame, inclusive.</text>
+
+  <!-- POINT -->
+  <g transform="translate(60, 80)">
+    <text class="lbl" x="0" y="0" fill="#e5484d">Point marker</text>
+    <text class="sub" x="0" y="16">M to drop at the playhead</text>
+
+    <line class="axis" x1="0" y1="60" x2="600" y2="60"/>
+    <g class="tick">
+      <line x1="0"   y1="56" x2="0"   y2="64"/>
+      <line x1="100" y1="56" x2="100" y2="64"/>
+      <line x1="200" y1="56" x2="200" y2="64"/>
+      <line x1="300" y1="56" x2="300" y2="64"/>
+      <line x1="400" y1="56" x2="400" y2="64"/>
+      <line x1="500" y1="56" x2="500" y2="64"/>
+      <line x1="600" y1="56" x2="600" y2="64"/>
+    </g>
+    <g class="frame-num">
+      <text x="0"   y="80">f0</text>
+      <text x="92"  y="80">f450</text>
+      <text x="192" y="80">f900</text>
+      <text x="292" y="80">f1350</text>
+      <text x="392" y="80">f1800</text>
+      <text x="492" y="80">f2250</text>
+      <text x="592" y="80">f2700</text>
+    </g>
+
+    <!-- one point at f900 (200) -->
+    <circle class="point" cx="200" cy="60" r="6"/>
+    <text class="callout" x="208" y="50">"Subject enters" — f900</text>
+  </g>
+
+  <!-- SEGMENT -->
+  <g transform="translate(60, 200)">
+    <text class="lbl" x="0" y="0" fill="#3e63dd">Segment marker</text>
+    <text class="sub" x="0" y="16">I sets in-point (pending), O sets out-point</text>
+  </g>
+
+  <g transform="translate(60, 230)">
+    <line class="axis" x1="0" y1="0" x2="600" y2="0"/>
+    <g class="tick">
+      <line x1="0"   y1="-4" x2="0"   y2="4"/>
+      <line x1="100" y1="-4" x2="100" y2="4"/>
+      <line x1="200" y1="-4" x2="200" y2="4"/>
+      <line x1="300" y1="-4" x2="300" y2="4"/>
+      <line x1="400" y1="-4" x2="400" y2="4"/>
+      <line x1="500" y1="-4" x2="500" y2="4"/>
+      <line x1="600" y1="-4" x2="600" y2="4"/>
+    </g>
+
+    <!-- segment from 250 to 480 -->
+    <rect class="seg-fill" x="250" y="-12" width="230" height="24"/>
+    <rect class="seg" x="250" y="-12" width="3" height="24"/>
+    <rect class="seg" x="478" y="-12" width="3" height="24"/>
+    <text class="callout" x="252" y="-20">in</text>
+    <text class="callout" x="466" y="-20">out</text>
+    <text class="callout" x="334" y="22" text-anchor="middle">"Verbal exchange"</text>
+    <text class="frame-num" x="252" y="40">f1800</text>
+    <text class="frame-num" x="466" y="40">f2400</text>
+  </g>
+</svg>

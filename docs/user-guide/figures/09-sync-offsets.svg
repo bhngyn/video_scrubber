@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <marker id="arr9" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#fbbf24"/>
+    </marker>
+    <style>
+      .lane-bg { fill: #14181f; stroke: #2a2a2a; }
+      .lane-fill { fill: #1c2230; }
+      .label { fill: #e6e6e6; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .marker { fill: #ef4444; }
+      .playhead { stroke: #fbbf24; stroke-width: 2.4; stroke-dasharray: 0; }
+      .offset { stroke: #fbbf24; stroke-width: 1.4; fill: none; stroke-dasharray: 4 3; }
+      .ofs-text { fill: #fbbf24; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .primary { stroke: #4f7ed1; stroke-width: 1.6; fill: none; }
+    </style>
+  </defs>
+  <rect width="720" height="360" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Multi-camera sync</text>
+  <text class="sub" x="20" y="40">Each member has an offset relative to the leader. The shared playhead crosses all lanes at once.</text>
+
+  <!-- 3 lanes; each at a different offset -->
+  <g transform="translate(120, 80)">
+    <text class="label" x="-100" y="20">MED_021 (lead)</text>
+    <text class="label" x="-100" y="80">MED_012 · +60f</text>
+    <text class="label" x="-100" y="140">MED_009 · −24f</text>
+
+    <!-- lead lane (full width) -->
+    <rect class="lane-bg" x="0" y="0" width="500" height="36" rx="3"/>
+    <rect class="lane-fill" x="0" y="0" width="500" height="36" rx="3"/>
+    <circle class="marker" cx="180" cy="18" r="4"/>
+
+    <!-- second lane offset right -->
+    <rect class="lane-bg" x="0" y="60" width="500" height="36" rx="3"/>
+    <rect class="lane-fill" x="40" y="60" width="440" height="36" rx="3"/>
+    <circle class="marker" cx="220" cy="78" r="4"/>
+
+    <!-- third lane offset left -->
+    <rect class="lane-bg" x="0" y="120" width="500" height="36" rx="3"/>
+    <rect class="lane-fill" x="-16" y="120" width="500" height="36" rx="3"/>
+    <circle class="marker" cx="164" cy="138" r="4"/>
+
+    <!-- offset arrows from primary playhead position to follower position -->
+    <line class="offset" x1="180" y1="36" x2="220" y2="60" marker-end="url(#arr9)"/>
+    <line class="offset" x1="180" y1="96" x2="164" y2="120" marker-end="url(#arr9)"/>
+    <text class="ofs-text" x="200" y="56">+60 frames</text>
+    <text class="ofs-text" x="124" y="116">−24 frames</text>
+
+    <!-- shared playhead crosses all -->
+    <line class="playhead" x1="180" y1="-12" x2="180" y2="170"/>
+    <text class="ofs-text" x="184" y="-2">shared playhead</text>
+  </g>
+
+  <!-- explainer -->
+  <g transform="translate(20, 280)">
+    <text class="sub" x="0" y="0">Set offsets in Sync Review by clicking a marker on the lead lane, then a corresponding marker on a follower.</text>
+    <text class="sub" x="0" y="16">Sasha computes the offset to align the two frames. Nudge with arrow keys for fine adjustment.</text>
+    <text class="sub" x="0" y="32">Premiere export produces a multi-track sequence with these offsets applied — open it as a multi-cam clip.</text>
+  </g>
+</svg>

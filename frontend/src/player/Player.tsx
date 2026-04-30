@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/Button";
 import { proxyUrl } from "@/timeline/assets";
 import { usePlayhead } from "@/store/playhead";
-import { formatFrameLabel, formatTimecode } from "@/util/frames";
+import { formatFrameLabel, formatTimecode, timeToFrame } from "@/util/frames";
 
 interface PlayerProps {
   incidentId: string;
@@ -51,6 +51,11 @@ type VideoEl = HTMLVideoElement & {
 export function Player({ incidentId, videoId, fps, duration, onLoadError }: PlayerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const speedRef = useRef<number>(1);
+  // The frame rVFC most recently wrote into the playhead store. The follow-the-
+  // playhead effect uses this to ignore frame changes that came from the video
+  // itself — without it, the post-pause sub-frame drift kicks off a feedback
+  // loop that scrubs the video backwards.
+  const lastRvfcFrameRef = useRef<number>(-1);
 
   // Bind playhead store to the actual <video> element.
   const playhead = usePlayhead();
@@ -65,6 +70,7 @@ export function Player({ incidentId, videoId, fps, duration, onLoadError }: Play
     const tick = (_now: number, meta: VideoFrameMeta) => {
       if (cancelled) return;
       usePlayhead.getState().setSeconds(meta.mediaTime);
+      lastRvfcFrameRef.current = usePlayhead.getState().frame;
       handle = v.requestVideoFrameCallback?.(tick) ?? 0;
     };
     handle = v.requestVideoFrameCallback?.(tick) ?? 0;
@@ -79,6 +85,7 @@ export function Player({ incidentId, videoId, fps, duration, onLoadError }: Play
     const v = videoRef.current;
     if (!v) return;
     if (playhead.playing) return;
+    if (playhead.frame === lastRvfcFrameRef.current) return;
     const targetSec = playhead.seconds;
     if (Math.abs(v.currentTime - targetSec) > 1 / Math.max(1, fps) / 2) {
       v.currentTime = targetSec;
@@ -109,13 +116,22 @@ export function Player({ incidentId, videoId, fps, duration, onLoadError }: Play
     else v.pause();
   }, []);
 
+  // Anchor frame steps on whichever of (inferred-from-currentTime, store-frame)
+  // is further ahead. Two FP traps to dodge:
+  //   1. `playhead.frame` can trail `v.currentTime` by one frame at pause
+  //      (rVFC fires on presented frames; pause can land between them) — so
+  //      using only the store would swallow the first '.' press.
+  //   2. After we set `v.currentTime = N / fps`, reading it back and
+  //      re-quantizing can return `N-1` due to IEEE 754 round-trip — so using
+  //      only the inferred frame would make repeat presses no-op.
   const stepFrames = useCallback(
     (n: number) => {
       const v = videoRef.current;
       if (!v) return;
       v.pause();
       const ph = usePlayhead.getState();
-      ph.stepFrames(n);
+      const baseFrame = Math.max(timeToFrame(v.currentTime, ph.fps), ph.frame);
+      ph.setFrame(baseFrame + n);
       v.currentTime = usePlayhead.getState().seconds;
     },
     []
@@ -126,8 +142,7 @@ export function Player({ incidentId, videoId, fps, duration, onLoadError }: Play
       const v = videoRef.current;
       if (!v) return;
       const ph = usePlayhead.getState();
-      const next = ph.seconds + n;
-      ph.setSeconds(next);
+      ph.setSeconds(v.currentTime + n);
       v.currentTime = usePlayhead.getState().seconds;
     },
     []

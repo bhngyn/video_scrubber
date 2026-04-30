@@ -4,9 +4,12 @@ import { ChevronLeft, ChevronDown, ChevronUp, Plus, Trash2 } from "lucide-react"
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
+import { CategoryGlyph } from "@/components/CategoryGlyph";
 import { Field, TextInput } from "@/components/Field";
+import { IconPicker } from "@/components/IconPicker";
 import { Modal } from "@/components/Modal";
 import { ApiError } from "@/lib/api";
+import { cn } from "@/lib/cn";
 import {
   useCreateMarkerCategory,
   useDeleteMarkerCategory,
@@ -117,7 +120,9 @@ function CategoryRow({
 
   const [label, setLabel] = useState(category.label);
   const [color, setColor] = useState(category.color);
+  const [icon, setIcon] = useState<string | null>(category.icon);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [iconOpen, setIconOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<{
     marker_count: number;
   } | null>(null);
@@ -126,7 +131,8 @@ function CategoryRow({
   useEffect(() => {
     setLabel(category.label);
     setColor(category.color);
-  }, [category.id, category.label, category.color]);
+    setIcon(category.icon);
+  }, [category.id, category.label, category.color, category.icon]);
 
   const commitLabel = () => {
     const trimmed = label.trim();
@@ -142,6 +148,11 @@ function CategoryRow({
     if (next !== category.color) {
       update.mutate({ id: category.id, patch: { color: next } });
     }
+  };
+
+  const commitIcon = (next: string | null) => {
+    setIcon(next);
+    update.mutate({ id: category.id, patch: { icon: next } });
   };
 
   const swap = (other: MarkerCategoryRead) => {
@@ -185,6 +196,25 @@ function CategoryRow({
           aria-label={`${category.label} colour`}
         />
       </label>
+
+      <button
+        type="button"
+        onClick={() => setIconOpen((v) => !v)}
+        title={icon ? `Icon: ${icon}` : "Add an icon"}
+        aria-label={icon ? `Icon ${icon}` : "Add icon"}
+        className={cn(
+          "shrink-0 inline-flex items-center justify-center h-7 w-7 rounded-md transition-colors",
+          icon
+            ? "border border-transparent"
+            : "border border-dashed border-border text-ink-tertiary hover:text-ink-primary hover:border-ink-tertiary",
+        )}
+      >
+        {icon ? (
+          <CategoryGlyph color={color} icon={icon} size="md" />
+        ) : (
+          <Plus size={14} />
+        )}
+      </button>
 
       <div className="flex-1 min-w-0">
         <TextInput
@@ -237,6 +267,22 @@ function CategoryRow({
           <Trash2 size={14} />
         </Button>
       </div>
+
+      <Modal
+        open={iconOpen}
+        onOpenChange={setIconOpen}
+        title={`Icon for "${category.label}"`}
+        description="Pick a glyph that pairs with the category color in marker lists."
+      >
+        <IconPicker
+          value={icon}
+          color={color}
+          onChange={(next) => {
+            commitIcon(next);
+            setIconOpen(false);
+          }}
+        />
+      </Modal>
 
       <Modal
         open={confirmingDelete}
@@ -358,11 +404,13 @@ function NewCategoryForm({ nextSortOrder }: { nextSortOrder: number }) {
   const [open, setOpen] = useState(false);
   const [label, setLabel] = useState("");
   const [color, setColor] = useState(NEW_DEFAULT_COLOR);
+  const [icon, setIcon] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const reset = () => {
     setLabel("");
     setColor(NEW_DEFAULT_COLOR);
+    setIcon(null);
     setOpen(false);
   };
 
@@ -374,6 +422,7 @@ function NewCategoryForm({ nextSortOrder }: { nextSortOrder: number }) {
       await create.mutateAsync({
         label: trimmed,
         color,
+        icon,
         sort_order: nextSortOrder,
       });
       reset();
@@ -420,6 +469,11 @@ function NewCategoryForm({ nextSortOrder }: { nextSortOrder: number }) {
             }}
             placeholder="Suspect, Vehicle, Weapon…"
           />
+        </Field>
+      </div>
+      <div className="mt-3">
+        <Field label="Icon" hint="Optional. Adds shape alongside the color in marker lists.">
+          <IconPicker value={icon} color={color} onChange={setIcon} />
         </Field>
       </div>
       <div className="flex justify-end gap-2 mt-3">

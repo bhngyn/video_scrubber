@@ -41,13 +41,17 @@ class Rate:
         return e
 
 
-def fps_to_rate(fps: float | None) -> Rate:
+def fps_to_rate(fps: float | None, ntsc_hint: bool | None = None) -> Rate:
     """Map a probed FPS to a Premiere-friendly Rate.
 
     Standard NTSC fractions: 23.976 (24/1.001), 29.97 (30/1.001), 59.94 (60/1.001).
+    If ``ntsc_hint`` is provided (e.g., from an Assembly's stored flag), force
+    that on the result; useful when the user picks "29.97 (ntsc)" explicitly.
     """
     if not fps or fps <= 0:
         return Rate(timebase=30, ntsc=False)
+    if ntsc_hint is True:
+        return Rate(timebase=int(round(fps)), ntsc=True)
     candidates: list[tuple[Rate, float]] = [
         (Rate(timebase=24, ntsc=True), 24 / 1.001),
         (Rate(timebase=30, ntsc=True), 30 / 1.001),

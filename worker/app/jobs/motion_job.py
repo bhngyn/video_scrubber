@@ -19,7 +19,7 @@ from sasha_common.storage import (
     motion_path,
 )
 
-from .base import JobContext, register
+from .base import JobContext, SUBPROCESS_PIPE_LIMIT, read_pipe_line, register
 
 
 _PTS_TIME_RE = re.compile(r"pts_time:([\d\.]+)")
@@ -59,6 +59,7 @@ async def run(ctx: JobContext) -> None:
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        limit=SUBPROCESS_PIPE_LIMIT,
     )
     assert proc.stderr is not None
 
@@ -68,7 +69,7 @@ async def run(ctx: JobContext) -> None:
     pending_pts: float | None = None
 
     while True:
-        line = await proc.stderr.readline()
+        line = await read_pipe_line(proc.stderr)
         if not line:
             break
         try:

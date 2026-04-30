@@ -10,6 +10,7 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from sqlalchemy import (
+    Boolean,
     DateTime,
     Enum as SAEnum,
     Float,
@@ -34,6 +35,26 @@ def new_id() -> str:
     return str(uuid.uuid4())
 
 
+# ---------------------------------------------------------------------------
+# Perceptual-hash bit-pattern helpers
+# ---------------------------------------------------------------------------
+#
+# ``imagehash.phash`` returns a 64-bit unsigned int. SQLite's INTEGER column
+# is signed 8-byte, so we round-trip via two's complement to preserve the
+# bit pattern across the wire. Centralised so the worker (write side) and
+# the backend matcher (read side) can't drift.
+
+
+def phash_to_signed64(unsigned: int) -> int:
+    """Map a 64-bit unsigned hash to the signed range stored on disk."""
+    return unsigned if unsigned < (1 << 63) else unsigned - (1 << 64)
+
+
+def phash_to_unsigned64(signed: int) -> int:
+    """Recover the unsigned 64-bit hash from the on-disk signed value."""
+    return signed if signed >= 0 else signed + (1 << 64)
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -53,6 +74,7 @@ class JobKind(str, enum.Enum):
     thumbs_1s = "thumbs_1s"
     thumbs_5f = "thumbs_5f"
     motion = "motion"
+    phash = "phash"
 
 
 JOB_KINDS_IN_ORDER: tuple[JobKind, ...] = (
@@ -65,6 +87,7 @@ JOB_KINDS_IN_ORDER: tuple[JobKind, ...] = (
     JobKind.waveform_10ms,
     JobKind.thumbs_5f,
     JobKind.motion,
+    JobKind.phash,
 )
 
 
@@ -103,6 +126,9 @@ class Incident(Base):
     sync_groups: Mapped[list["SyncGroup"]] = relationship(
         back_populates="incident", cascade="all, delete-orphan"
     )
+    assemblies: Mapped[list["Assembly"]] = relationship(
+        back_populates="incident", cascade="all, delete-orphan"
+    )
 
 
 class Video(Base):
@@ -136,6 +162,9 @@ class Video(Base):
         back_populates="video", cascade="all, delete-orphan"
     )
     markers: Mapped[list["Marker"]] = relationship(
+        back_populates="video", cascade="all, delete-orphan"
+    )
+    phashes: Mapped[list["VideoPhash"]] = relationship(
         back_populates="video", cascade="all, delete-orphan"
     )
 
@@ -198,6 +227,28 @@ class Marker(Base):
     video: Mapped[Video] = relationship(back_populates="markers")
 
 
+class VideoPhash(Base):
+    """Perceptual hash sample for cross-video scene-match suggestions.
+
+    One row per sampled frame (scene-change boundary, with a floor every
+    PHASH_FLOOR_INTERVAL_S of static footage). The hash is imagehash.phash —
+    a 64-bit DCT hash. Stored as signed INTEGER; query-time matching reads
+    the column into a uint64 NumPy array and brute-forces Hamming distance.
+    """
+
+    __tablename__ = "video_phashes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    frame_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    phash: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    video: Mapped[Video] = relationship(back_populates="phashes")
+
+
 class MarkerCategory(Base):
     __tablename__ = "marker_categories"
 
@@ -205,6 +256,7 @@ class MarkerCategory(Base):
     slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
     label: Mapped[str] = mapped_column(String(64), nullable=False)
     color: Mapped[str] = mapped_column(String(16), nullable=False)
+    icon: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False
@@ -242,3 +294,45 @@ class SyncMember(Base):
     offset_frames: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
     sync_group: Mapped[SyncGroup] = relationship(back_populates="members")
+
+
+class Assembly(Base):
+    __tablename__ = "assemblies"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    name: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    frame_rate: Mapped[float] = mapped_column(Float, default=24.0, nullable=False)
+    ntsc: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    incident: Mapped[Incident] = relationship(back_populates="assemblies")
+    segments: Mapped[list["AssemblySegment"]] = relationship(
+        back_populates="assembly", cascade="all, delete-orphan"
+    )
+
+
+class AssemblySegment(Base):
+    __tablename__ = "assembly_segments"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    assembly_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("assemblies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="RESTRICT"), nullable=False, index=True
+    )
+    source_in_frame: Mapped[int] = mapped_column(Integer, nullable=False)
+    source_out_frame: Mapped[int] = mapped_column(Integer, nullable=False)
+    track_index: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    sequence_start_frame: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+    assembly: Mapped[Assembly] = relationship(back_populates="segments")

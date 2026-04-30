@@ -4,7 +4,7 @@ Guidance for Claude Code when working in this repo.
 
 ## What this is
 
-A self-hosted video investigation tool. Investigators create **incidents**, ingest videos into them, **explore** the footage with NLE-style controls (timeline, waveform, motion track, frame-stepping), mark **points and segments** of interest, and **export** the result as Adobe Premiere XML.
+A self-hosted video investigation tool. Investigators create **incidents**, ingest videos into them, **explore** the footage with NLE-style controls (timeline, waveform, motion track, frame-stepping), mark **points and segments** of interest, follow likely shared moments that perceptual-hash matching surfaces across cameras, **assemble** clips into multi-track sequences, and **export** the result as Adobe Premiere XML.
 
 The user is an investigator. Originals are evidence. Treat them accordingly.
 
@@ -23,7 +23,7 @@ Four containers, orchestrated by `docker compose`:
 
 - **nginx** — serves the frontend build and media files (range requests, caching). The video element fetches proxies directly from nginx, not through the backend.
 - **backend** — FastAPI. Only the API. No file serving, no ffmpeg.
-- **worker** — Python container with ffmpeg installed. Pulls jobs from the database, runs ingest pipeline. Two pools: an *analysis* pool (waveforms / thumbs / motion / hash / probe; default `min(CPU_COUNT // 2, 3)`, env `WORKER_MAX_CONCURRENCY`) and a dedicated *proxy* pool (default 1, env `PROXY_MAX_CONCURRENCY`). The split keeps the proxy job — which gates playback — from sitting behind analysis jobs for a CPU slot.
+- **worker** — Python container with ffmpeg installed. Pulls jobs from the database, runs ingest pipeline. Two pools: an *analysis* pool (waveforms / thumbs / motion / hash / probe / phash; default `min(CPU_COUNT // 2, 3)`, env `WORKER_MAX_CONCURRENCY`) and a dedicated *proxy* pool (default 1, env `PROXY_MAX_CONCURRENCY`). The split keeps the proxy job — which gates playback — from sitting behind analysis jobs for a CPU slot. ffmpeg progress prints can exceed asyncio's 64 KiB readline default, so [worker/app/jobs/base.py](worker/app/jobs/base.py) bumps the subprocess pipe limit to 10 MiB and replaces `readline()` with a `readuntil()`-based `read_pipe_line()` shim that survives `LimitOverrunError`.
 - **frontend** — built by Vite, served by nginx. React + TypeScript.
 
 SQLite lives in `./data/incidents.db`. No separate database container. The backend and worker both open it; SQLite's WAL mode handles the concurrency.
@@ -47,7 +47,8 @@ data/
                 ├── thumbs_1s.json
                 ├── thumbs_5f.jpg
                 ├── thumbs_5f.json
-                └── motion.json
+                ├── motion.json
+                └── phashes.json
 ```
 
 `<video_id>` is a UUID, not the filename. Filenames can collide; UUIDs don't.
@@ -56,10 +57,14 @@ data/
 
 - **Incident** — `id`, `name`, `case_number`, `created_at`, `investigator`, `notes`
 - **Video** — `id`, `incident_id`, `original_path`, `original_filename`, `original_hash` (sha256), `fps`, `r_frame_rate`, `avg_frame_rate`, `duration_seconds`, `frame_count`, `width`, `height`, `codec`, `audio_codec`, `created_at`. `fps` is canonical (CFR-coerced); `r_frame_rate` and `avg_frame_rate` are stored verbatim from ffprobe so VFR sources can be recognised after the fact.
-- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `attempts`, `worker_id`, `claimed_at`, `started_at`, `finished_at`, `created_at`. Claims are atomic via `UPDATE ... RETURNING`; the worker's startup reconciler resets stale `processing` rows so a crashed worker can't leak hung jobs.
+- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion` | `phash`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `attempts`, `worker_id`, `claimed_at`, `started_at`, `finished_at`, `created_at`. Claims are atomic via `UPDATE ... RETURNING`; the worker's startup reconciler resets stale `processing` rows so a crashed worker can't leak hung jobs.
 - **Marker** — `id`, `video_id`, `kind` (`point` | `segment`), `start_frame`, `start_seconds`, `end_frame` (null for points), `end_seconds` (null for points), `label`, `description`, `category`, `color`, `created_at`, `created_by`
+- **MarkerCategory** — `id`, `slug`, `label`, `color`, `icon` (optional, slug `^[a-z0-9-]{1,32}$`), `sort_order`. Editable from the Settings page.
 - **SyncGroup** — `id`, `incident_id`, `name` — for the multi-video synchronized timeline
 - **SyncMember** — `id`, `sync_group_id`, `video_id`, `offset_frames` — per-video offset relative to group t=0
+- **Assembly** — `id`, `incident_id`, `name`, `frame_rate`, `ntsc`, `created_at`. A multi-track sequence scoped to one incident; exports as a `<sequence>` in Premiere XML.
+- **AssemblySegment** — `id`, `assembly_id`, `video_id`, `source_in_frame`, `source_out_frame`, `track_index`, `sequence_start_frame`, `label`, `created_at`. One clip on one track. Same-track segments cannot overlap (server validates; PATCH returns 409).
+- **VideoPhash** — `id`, `video_id`, `frame_number`, `seconds`, `phash` (signed int64; the unsigned 64-bit DCT hash is round-tripped through two's-complement helpers in [common/sasha_common/db/models.py](common/sasha_common/db/models.py) so SQLite can store it as a signed integer).
 
 Markers store `start_frame` AND `start_seconds`. Frame is canonical; seconds is for display and for systems that don't use frames.
 
@@ -75,8 +80,11 @@ When a video is registered, jobs are enqueued in this order. Earlier jobs unbloc
 6. `waveform_100ms`, `waveform_10ms` — finer waveforms for zoomed-in views.
 7. `thumbs_5f` — fine thumbnail sprite for zoomed-in views.
 8. `motion` — per-second scene-change signal via ffmpeg `select='gt(scene,0)'`.
+9. `phash` — 64-bit DCT perceptual hash for sampled frames. Reads the existing `thumbs_1s` sprite (no extra ffmpeg pass), samples each scene-change boundary from `motion.json` plus a floor of every 10 s, capped at 600 frames per video. Writes `phashes.json` and one `VideoPhash` row per sample. Powers the cross-camera scene-match service.
 
 The frontend reads job status per-video and progressively reveals features. Don't gate the whole video on all jobs being ready.
+
+`phash` is enqueued the moment `thumbs_1s` is `ready`, via an atomic `INSERT ... WHERE NOT EXISTS` in [worker/app/runner.py](worker/app/runner.py). Motion is *optional* input — phash falls back to floor-only sampling if motion is missing or stuck. The kind-priority CASE in the claim SQL ranks motion (8) before phash (9), so when both are pending the worker drains motion first naturally. `backfill_phash_jobs()` runs at worker boot to enqueue `phash` for any pre-existing video that's past `thumbs_1s` but missing one — idempotent, safe to run on every start.
 
 ### Proxy ffmpeg recipe
 
@@ -137,6 +145,56 @@ Binary, little-endian, interleaved min/max int16 pairs. One pair per bucket. Hea
 
 React + TypeScript + Vite. The timeline component is the heart of the app.
 
+### Routes
+
+Wired in [frontend/src/App.tsx](frontend/src/App.tsx). `<TooltipProvider>` and `<CommandPalette />` (Cmd/Ctrl+K) wrap all routes app-level.
+
+- `/` — IncidentsList
+- `/settings` — Settings (marker-category CRUD with color + icon picker; proxy storage stats + nuke)
+- `/incidents/:id` — **CaseBoard** (the new incident hub; replaces the old `IncidentDetail`)
+- `/incidents/:id/videos/:videoId` — VideoReview
+- `/incidents/:id/sync-groups/:sgId` — SyncReview (rewritten — multi-lane)
+- `/incidents/:id/assemblies/:aid` — **AssemblyBuilder**
+- `/incidents/:id/deliver` — **Deliver** (pre-flight export validator)
+
+### Case Board
+
+[frontend/src/pages/CaseBoard.tsx](frontend/src/pages/CaseBoard.tsx) — the central hub for an incident. Two-column layout: left column is a tabbed panel (Timeline / Moments / Markers); right column is the activity rail that swaps to an inspector when a moment, marker, or video is selected.
+
+Selection is mutually exclusive and lives in the Zustand store [frontend/src/store/caseBoardSelection.ts](frontend/src/store/caseBoardSelection.ts) — one selection at a time, plus active tab, hover state for cross-lane highlighting, the moment-confidence threshold, and the multi-angle player visibility flag.
+
+**Moments** are the transitive closure of phash scene-match pairs, computed client-side by `computeMoments()` in [frontend/src/lib/moments.ts](frontend/src/lib/moments.ts). Two pairs collapse into one moment if they overlap or touch within `MERGE_GAP_FRAMES = 30`. Sorted by witness count (desc) then mean Hamming distance (asc). `syncOffsetsForMoment()` derives per-witness `offset_frames` for one-click sync-group creation.
+
+Components live under [frontend/src/components/caseboard/](frontend/src/components/caseboard/): `MasterTimeline`, `MomentsList`, `AllMarkersTable`, `MomentInspector`, `MarkerInspector`, `VideoInspector`, `RailAtRest`, `SuggestedSyncCard`, `masterTimeline.helpers.ts`.
+
+### Assembly editor
+
+[frontend/src/pages/AssemblyBuilder.tsx](frontend/src/pages/AssemblyBuilder.tsx) — three-pane layout (source clips palette | multi-track timeline | selected-clip details). Components in [frontend/src/components/assembly/](frontend/src/components/assembly/); pure helpers (`nextSequenceStartFrame`, `nextOpenTrack`) in [frontend/src/lib/assembly.ts](frontend/src/lib/assembly.ts).
+
+Editing is optimistic: drags update local state during the gesture and PATCH on pointerup. Server returns 409 on overlap → frontend reverts. Clip color comes from `hueForVideo()` so all clips from the same source are visually cohesive. Below the timeline, [frontend/src/components/preview/PlayheadCompareStrip.tsx](frontend/src/components/preview/PlayheadCompareStrip.tsx) shows a frame-accurate sprite preview of every clip at the current playhead — the same component is shared with SyncReview.
+
+### SyncReview (rewritten)
+
+[frontend/src/pages/SyncReview.tsx](frontend/src/pages/SyncReview.tsx) is now a vertical split: a live preview row up top (one tile per member, all driven by the shared playhead with per-member offsets) and a `MultiLaneSyncTimeline` below for nudging.
+
+Snap workflow: click a marker on the reference lane, then a marker on another lane → `SnapBanner` appears with the proposed offset, Enter commits. Math in [frontend/src/components/sync/syncMath.ts](frontend/src/components/sync/syncMath.ts) (covered by `syncMath.test.ts`).
+
+### Multi-angle player
+
+[frontend/src/components/MultiAnglePlayer.tsx](frontend/src/components/MultiAnglePlayer.tsx) — transient overlay (≤4 angles) opened from MomentInspector / SceneMatchStrip / Deliver. All angles play simultaneously; the leader's `requestVideoFrameCallback` drives a master frame counter that re-seeks any follower whose drift exceeds `SYNC_TOLERANCE_FRAMES = 3`. Followers are muted so only the leader carries audio. Esc dismisses; no persistence.
+
+### Scene-match surfaces
+
+On VideoReview, `SceneMatchStrip` quietly hides when no matches at the current frame; on hit, shift-click a thumb opens the multi-angle player. Deep-link contract: `?seek=<frame>&sourceVideo=<id>&sourceFrame=<frame>` shows `MatchSourceBanner` ("back to source"); banner self-dismisses on first transport. The strip and the Case Board's Moments tab share the same TanStack query (`useIncidentSceneMatches(incidentId, threshold)`), so navigating between them is instant.
+
+### Design system
+
+Small UI primitives shared across the new pages:
+
+- `Tooltip` / `Tip` — [frontend/src/components/Tooltip.tsx](frontend/src/components/Tooltip.tsx). Global provider mounted in App. `<Button>` accepts `shortcut` and `tip` props that auto-render a `<kbd>` tooltip on hover/focus.
+- `Kbd` — keyboard-key labels.
+- Tailwind: two parallel font scales — the original compact scale (`xs`–`2xl`) is reserved for the timeline / dense data; the new `prose-xs`–`prose-xl` scale is the default for inspectors and metadata pages. New `font-tabular` utility for tabular numerals (timecode, counts).
+
 ### Timeline rendering
 
 The renderer in `frontend/src/timeline/Timeline.tsx` is **WebGL via PixiJS
@@ -184,14 +242,16 @@ Principles that govern this renderer (and any future replacement):
 - `,` and `.` for frame back/forward
 - Arrow keys for ±1s, shift+arrow for ±10s
 - `M` drops point marker, `I`/`O` set in/out for segment marker
-- `?` opens shortcut overlay
+- `?` opens shortcut overlay ([frontend/src/components/ShortcutHelp.tsx](frontend/src/components/ShortcutHelp.tsx) — covers transport, markers, sync timeline, and assembly editor)
+
+The frame-step path in [frontend/src/player/Player.tsx](frontend/src/player/Player.tsx) is fiddly — two FP traps to dodge. (1) `lastRvfcFrameRef` gates the follow-the-store effect so post-pause sub-frame drift between rVFC and the store doesn't ping-pong the video backwards. (2) Frame-step computes its base as `max(timeToFrame(currentTime), store.frame)` because the store can trail `currentTime` by one frame at pause (rVFC fires on presented frames), AND `currentTime` can read back as `N-1` after we set it to `N / fps` due to IEEE 754 round-trip — using either in isolation swallows a `,`/`.` press. Don't simplify without re-reading the comments.
 
 ### State
 
-- **Server state**: TanStack Query against the FastAPI backend.
-- **Client state**: Zustand. Playhead, zoom, selection, hover state. Keep stores small and focused.
+- **Server state**: TanStack Query against the FastAPI backend. Hooks live in [frontend/src/lib/queries.ts](frontend/src/lib/queries.ts). Newer additions worth knowing: `useIncidentSceneMatches(id, threshold)` (cached per threshold), `useIncidentAllMarkers(id)`, `useAssembly(id)` plus the assembly + segment mutations, `useRegenerateProxy(videoId)`, `useNukeAllProxies()`, `useProxyStorageStats()`.
+- **Client state**: Zustand. Playhead, zoom, selection, hover state. Keep stores small and focused. `useCaseBoardSelection` ([frontend/src/store/caseBoardSelection.ts](frontend/src/store/caseBoardSelection.ts)) holds the Case Board's mutually-exclusive selection plus tab/threshold/multi-angle flags.
 - **Don't put playhead in Query or React state.** It moves at 60Hz.
-- **One SSE per page, not per row.** The incident detail page mounts `useIncidentJobsLive(incidentId)` once at the `IngestPanel` level. The single-video review page mounts `useJobsLive(videoId)`. Don't open a per-row EventSource — browsers cap concurrent SSE connections at ~6 per origin, so any list-of-N pattern hits a hard ceiling. Both hooks write into the same `["video", videoId, "jobs"]` query cache, so downstream components (`VideoRow`, `IngestStrip`) are transport-agnostic.
+- **One SSE per page, not per row.** The Case Board mounts `useIncidentJobsLive(incidentId)` once. The single-video review page mounts `useJobsLive(videoId)`. Don't open a per-row EventSource — browsers cap concurrent SSE connections at ~6 per origin, so any list-of-N pattern hits a hard ceiling. Both hooks write into the same `["video", videoId, "jobs"]` query cache, so downstream components (`VideoRow`, `IngestStrip`) are transport-agnostic.
 
 ## Backend
 
@@ -211,7 +271,11 @@ REST, resource-oriented. All endpoints under `/api/`.
 - `GET/DELETE /videos/{id}`, `GET /videos/{id}/jobs`
 - `GET/POST /videos/{id}/markers`, `PATCH/DELETE /markers/{id}`
 - `GET/POST/PATCH/DELETE /incidents/{id}/sync-groups` and `/sync-groups/{id}`; member CRUD at `/sync-groups/{id}/members` and `/sync-members/{id}`
-- `GET /incidents/{id}/export.xml` — Premiere XML download
+- `GET/POST /incidents/{id}/assemblies`, `GET/PATCH/DELETE /assemblies/{id}`; segment CRUD at `POST /assemblies/{id}/segments`, `POST /assemblies/{id}/segments/from-marker`, `PATCH/DELETE /assembly-segments/{id}`
+- `GET /incidents/{id}/scene-matches?threshold=<0-64>` — cross-camera phash matches, returned as groups of band-collapsed pairs
+- Marker category create/update/read carry an optional `icon` field (slug)
+- `GET /incidents/{id}/export.xml` — Premiere XML download (incident-wide)
+- `GET /assemblies/{id}/export.xml` — Premiere XML download (single assembly)
 
 Status updates use Server-Sent Events. Two variants:
 
@@ -231,6 +295,7 @@ Adobe Premiere accepts the legacy Final Cut Pro 7 XML format. Build a generator 
 - Each video → `<clipitem>` with frame-based `<in>`/`<out>` referencing the original (not the proxy)
 - Each marker → `<marker>` element inside the clipitem, with `<in>` and `<out>` in frames
 - Sync groups → a `<sequence>` with stacked video tracks, offsets applied per clipitem
+- Assemblies → a `<sequence>` per assembly, built by `build_assembly_sequence()` in [backend/app/export/premiere_xml.py](backend/app/export/premiere_xml.py). Sequence rate = the assembly's `frame_rate`/`ntsc`; per-clip rate stays the source video's fps. `_markers_inside()` filters and rebases each video's markers to the clip's source-frame window before emitting them. Standalone single-assembly download lives at `GET /api/assemblies/{id}/export.xml`.
 - Use the original's framerate in the rate element, not the proxy's (they should match anyway, but be explicit)
 
 The export references **original** file paths. The investigator opens the XML in Premiere on the host with the originals available; proxies are an internal implementation detail.
@@ -241,9 +306,11 @@ The export references **original** file paths. The investigator opens the XML in
 
 - **Backend**: pytest, async. Test the ingest pipeline with small fixture videos. Test XML export against a golden file.
 - **Frontend**: Vitest for logic (timeline math, frame/time conversions, marker operations). Playwright for the player and timeline interactions.
-- **Critical math has unit tests.** Frame ↔ time conversions, zoom transforms, marker hit-testing. These are the things that, when wrong, cause silent data corruption.
+- **Critical math has unit tests.** Frame ↔ time conversions, zoom transforms, marker hit-testing, phash band collapse, moment transitive closure, sync snap math. These are the things that, when wrong, cause silent data corruption.
 
 Test fixtures live in `tests/fixtures/`. The user will provide a set of test videos — do not commit them; reference them via a `TEST_VIDEOS_DIR` env var.
+
+Notable test files for the post-MVP wave: [backend/tests/test_assemblies.py](backend/tests/test_assemblies.py), [backend/tests/test_export_assembly.py](backend/tests/test_export_assembly.py), [backend/tests/test_scene_matches.py](backend/tests/test_scene_matches.py), [worker/tests/test_phash_sampling.py](worker/tests/test_phash_sampling.py), [worker/tests/test_pipe_line_overflow.py](worker/tests/test_pipe_line_overflow.py), [frontend/src/components/sync/syncMath.test.ts](frontend/src/components/sync/syncMath.test.ts), [frontend/src/lib/moments.test.ts](frontend/src/lib/moments.test.ts), [frontend/src/components/MatchSummary.test.tsx](frontend/src/components/MatchSummary.test.tsx).
 
 ## Phase plan
 
@@ -259,6 +326,7 @@ the live renderer; the prior 2D-canvas path has been removed.
 - ✅ **Phase 5**: Premiere XML export — typed-dataclass FCP7 generator, golden-file test, host-path rewrite via `HOST_DATA_ROOT` so Premiere finds the originals.
 - ✅ **UI revision**: Per-video marker summary on the incident detail page (`MarkerSummary` mini-strip + counts + category swatches; click-to-seek deep-links via `?seek=` / `?marker=`).
 - ✅ **Bulk test-video ingest**: `frontend/src/components/TestVideoBrowser.tsx` renders the recursive `/test-videos` listing as a folder tree (groups by `relative_path` prefix on the client; the backend already recurses via `rglob`). Per-folder tri-state checkbox, top-level "Select all unadded", and a bulk-register runner that fires `from-path` POSTs with bounded concurrency (4 in flight) — needed because investigators dropping ≥10 evidence clips into an incident shouldn't have to click Register N times. Pairs with the incident-scoped SSE above; the per-row stream pattern would have ceilinged the ingest UI at ~5 videos.
+- ✅ **Phase 6 — Cross-angle discovery & assembly**: `phash` ingest job + `VideoPhash` table + scene-match service (numpy all-pairs Hamming + 2 s band collapse); Case Board hub with Moments transitive closure and per-selection inspectors; multi-angle player overlay; multi-lane SyncReview rewrite with click-click snap workflow; Assembly + AssemblySegment data model, three-pane builder, multi-track Premiere XML export, single-assembly download endpoint; Deliver pre-flight validator; global Command Palette (Cmd/Ctrl+K); Tooltip / Kbd primitives; marker-category icon support; Settings page CRUD for marker categories and proxy storage; per-video `MatchSummary` strip on incident detail.
 
 ## Outstanding work
 
@@ -271,11 +339,10 @@ the live renderer; the prior 2D-canvas path has been removed.
 
 Other deferred items called out in the plan but not blocking the MVP:
 
-- Modal `?` shortcut overlay (status-strip hint ships in its place).
-- Retry-from-UI for failed jobs (`POST /api/_diag/jobs/{id}/requeue` ships).
-- Marker-category admin UI (palette is the hardcoded 8-slot set in `frontend/src/lib/types.ts`).
+- Retry-from-UI for failed jobs. `POST /api/_diag/jobs/{id}/requeue` ships, but no button in the per-video ingest strip — investigators have to call the endpoint directly.
 - Worker-side HTTP for the `/api/_diag/processes` and `/api/_diag/videos/{id}/probe` diag endpoints — backend can't see the worker's process list or run ffprobe (CLAUDE.md hard rule), so these would need a small worker HTTP helper. Skipped in MVP.
 - Smooth reverse playback at fractional speeds; `J` currently steps backward one frame at a time.
+- The scene-match service is brute-force all-pairs O(n²) over `VideoPhash` rows in numpy. Fine at current scale (≤600 hashes/video, a few dozen videos/incident); revisit with an LSH index if incidents start carrying hundreds of long videos.
 
 ## Working style
 
@@ -305,9 +372,15 @@ make logs-worker                       # JSON logs, pipe through jq
 make proxy-worker                      # foreground; Ctrl-C to stop
 make install-proxy-launchd             # background; starts at login
 make uninstall-proxy-launchd           # remove the launchd job
+
+make user-guide                        # render docs/user-guide.pdf via WeasyPrint
 ```
 
 `.env` is required (copy from `.env.example`). Two paths to set:
 
 - `TEST_VIDEOS_DIR` — host directory holding the investigator's source videos; bind-mounted to `/test-videos` in the worker.
 - `HOST_DATA_ROOT` — absolute host path of `./data`; required for Premiere XML to find originals from the host (see [Premiere XML export](#premiere-xml-export)).
+
+## End-user docs
+
+There's an investigator-facing PDF guide at [docs/user-guide.pdf](docs/user-guide.pdf), built from the Markdown / figures / screenshots tree under [docs/user-guide/](docs/user-guide/) by `make user-guide` (WeasyPrint via pipx, auto-installed by [docs/user-guide/build.sh](docs/user-guide/build.sh)). This is reference material the user gives to colleagues — don't edit CLAUDE.md or in-code docs to substitute for it.

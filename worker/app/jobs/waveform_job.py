@@ -24,7 +24,7 @@ from sasha_common.storage import (
     waveform_path,
 )
 
-from .base import JobContext, register
+from .base import JobContext, SUBPROCESS_PIPE_LIMIT, read_pipe_line, register
 
 
 SAMPLE_RATE = 48_000
@@ -76,6 +76,7 @@ async def _run_waveform(ctx: JobContext, kind: JobKind) -> None:
         *args,
         stdout=asyncio.subprocess.PIPE,
         stderr=asyncio.subprocess.PIPE,
+        limit=SUBPROCESS_PIPE_LIMIT,
     )
     assert proc.stdout is not None and proc.stderr is not None
 
@@ -83,7 +84,7 @@ async def _run_waveform(ctx: JobContext, kind: JobKind) -> None:
 
     async def drain_stderr() -> None:
         while True:
-            line = await proc.stderr.readline()
+            line = await read_pipe_line(proc.stderr)
             if not line:
                 break
             stderr_buf.append(line.decode("utf-8", errors="replace"))

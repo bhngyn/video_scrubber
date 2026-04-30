@@ -56,7 +56,8 @@ export type JobKind =
   | "waveform_10ms"
   | "thumbs_1s"
   | "thumbs_5f"
-  | "motion";
+  | "motion"
+  | "phash";
 
 export interface JobRead {
   id: number;
@@ -94,7 +95,7 @@ export interface ProxyNukeResult {
   jobs_dropped: number;
 }
 
-// All nine job kinds in display order — used by the ingest progress strip.
+// All job kinds in display order — used by the ingest progress strip.
 export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
   "hash",
   "probe",
@@ -105,6 +106,7 @@ export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
   "waveform_10ms",
   "thumbs_5f",
   "motion",
+  "phash",
 ];
 
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
@@ -117,6 +119,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   thumbs_1s: "Thumbs 1s",
   thumbs_5f: "Thumbs 5f",
   motion: "Motion",
+  phash: "Scene hash",
 };
 
 // ---------------------------------------------------------------------------
@@ -200,6 +203,7 @@ export interface MarkerCategoryRead {
   slug: string;
   label: string;
   color: string;
+  icon: string | null;
   sort_order: number;
   created_at: string;
 }
@@ -207,13 +211,22 @@ export interface MarkerCategoryRead {
 export interface MarkerCategoryCreate {
   label: string;
   color: string;
+  icon?: string | null;
   sort_order?: number;
 }
 
 export interface MarkerCategoryUpdate {
   label?: string;
   color?: string;
+  icon?: string | null;
   sort_order?: number;
+}
+
+export interface ResolvedCategory {
+  slug: string;
+  label: string;
+  color: string;
+  icon: string | null;
 }
 
 /** Resolve a marker's stored category slug against the live registry.
@@ -222,13 +235,25 @@ export interface MarkerCategoryUpdate {
 export function resolveCategory(
   slug: string,
   categories: MarkerCategoryRead[] | undefined
-): { slug: string; label: string; color: string } {
+): ResolvedCategory {
   if (categories) {
     const hit = categories.find((c) => c.slug === slug);
-    if (hit) return { slug: hit.slug, label: hit.label, color: hit.color };
+    if (hit) {
+      return {
+        slug: hit.slug,
+        label: hit.label,
+        color: hit.color,
+        icon: hit.icon ?? null,
+      };
+    }
   }
   const fallback = paletteEntryFor(slug);
-  return { slug: fallback.category, label: fallback.label, color: fallback.color };
+  return {
+    slug: fallback.category,
+    label: fallback.label,
+    color: fallback.color,
+    icon: null,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -258,4 +283,108 @@ export interface SyncMemberInput {
 export interface SyncGroupCreate {
   name?: string;
   members: SyncMemberInput[];
+}
+
+// ---------------------------------------------------------------------------
+// Assemblies
+// ---------------------------------------------------------------------------
+
+export interface AssemblySegmentRead {
+  id: string;
+  assembly_id: string;
+  video_id: string;
+  source_in_frame: number;
+  source_out_frame: number;
+  track_index: number;
+  sequence_start_frame: number;
+  label: string;
+  created_at: string;
+}
+
+export interface AssemblyRead {
+  id: string;
+  incident_id: string;
+  name: string;
+  frame_rate: number;
+  ntsc: boolean;
+  created_at: string;
+  segments: AssemblySegmentRead[];
+}
+
+export interface AssemblyCreate {
+  name?: string;
+  frame_rate?: number;
+  ntsc?: boolean;
+}
+
+export interface AssemblyUpdate {
+  name?: string;
+  frame_rate?: number;
+  ntsc?: boolean;
+}
+
+export interface AssemblySegmentCreate {
+  video_id: string;
+  source_in_frame: number;
+  source_out_frame: number;
+  track_index: number;
+  sequence_start_frame: number;
+  label?: string;
+}
+
+export interface AssemblySegmentFromMarker {
+  marker_id: string;
+  track_index: number;
+  sequence_start_frame: number;
+  label?: string;
+}
+
+export interface AssemblySegmentUpdate {
+  source_in_frame?: number;
+  source_out_frame?: number;
+  track_index?: number;
+  sequence_start_frame?: number;
+  label?: string;
+}
+
+// ---------------------------------------------------------------------------
+// Cross-video scene-match suggestions (perceptual-hash similarity)
+// ---------------------------------------------------------------------------
+
+/** One band of similarity between two clips, with (collapsed) frame ranges
+ *  on each side. ``distance`` is Hamming distance over the 64-bit pHash —
+ *  lower = more similar. 0 = byte-identical hashes. */
+export interface SceneMatchPair {
+  a_start_frame: number;
+  a_start_seconds: number;
+  a_end_frame: number;
+  a_end_seconds: number;
+  b_start_frame: number;
+  b_start_seconds: number;
+  b_end_frame: number;
+  b_end_seconds: number;
+  distance: number;
+}
+
+export interface SceneMatchGroup {
+  video_a_id: string;
+  video_b_id: string;
+  pairs: SceneMatchPair[];
+}
+
+export interface IncidentSceneMatches {
+  incident_id: string;
+  threshold: number;
+  total_pairs: number;
+  groups: SceneMatchGroup[];
+}
+
+export interface DuplicateGroup {
+  original_hash: string;
+  videos: VideoRead[];
+}
+
+export interface IncidentDuplicates {
+  incident_id: string;
+  groups: DuplicateGroup[];
 }

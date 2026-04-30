@@ -159,6 +159,40 @@ def _post(path: str, body: dict | None = None) -> tuple[int, bytes]:
         raise BackendError(f"network error on {path}: {e}") from e
 
 
+# Backoff schedule for finalizer calls (mark_ready / mark_failed). The work is
+# already on disk by the time we get here, so the *only* state still to commit
+# is the DB row. A backend blip mid-finalize would otherwise strand the job in
+# `processing` forever (see "reconciler skips host/% claims" in
+# backend/app/api/host_proxy.py).
+_FINALIZE_BACKOFF_S = (1.0, 2.0, 4.0, 8.0, 15.0, 30.0)
+
+
+def _retry_finalize(label: str, fn, *args) -> None:
+    last: BackendError | None = None
+    for i, sleep_s in enumerate((0.0,) + _FINALIZE_BACKOFF_S):
+        if sleep_s:
+            # Honor SIGTERM during retry sleeps.
+            slept = 0.0
+            while slept < sleep_s and not _stop:
+                step = min(0.5, sleep_s - slept)
+                time.sleep(step)
+                slept += step
+            if _stop:
+                break
+        try:
+            fn(*args)
+            if i:
+                print(f"[host-proxy] {label} succeeded on retry {i}", flush=True)
+            return
+        except BackendError as exc:
+            last = exc
+            print(
+                f"[host-proxy] {label} attempt {i + 1} failed: {exc}",
+                flush=True,
+            )
+    raise last if last else BackendError(f"{label} exhausted retries")
+
+
 def _reconcile_stale() -> int:
     status, body = _post(
         "/api/_internal/host-proxy/reconcile-stale",
@@ -252,7 +286,7 @@ def _ffprobe_video_packet_count(path: Path) -> int:
             "likely no video stream or unreadable file"
         )
     try:
-        return int(out)
+        return int(out.rstrip(",").strip())
     except ValueError as exc:
         raise RuntimeError(
             f"ffprobe returned unparseable nb_read_packets={out!r} for {path}"
@@ -436,17 +470,42 @@ def main() -> int:
             err = f"{type(exc).__name__}: {exc}"
             print(f"[host-proxy] job {job.job_id} FAILED: {err}", flush=True)
             try:
-                _mark_failed(job.job_id, err)
+                _retry_finalize(
+                    f"mark_failed job {job.job_id}",
+                    _mark_failed, job.job_id, err,
+                )
             except BackendError as inner:
                 print(
-                    f"[host-proxy] mark_failed crashed: {inner}", flush=True
+                    f"[host-proxy] mark_failed gave up; job {job.job_id} "
+                    f"is stuck in 'processing' until next host-worker "
+                    f"restart reconciles it: {inner}",
+                    flush=True,
                 )
             continue
         elapsed = time.monotonic() - t0
         try:
-            _mark_ready(job.job_id)
+            _retry_finalize(
+                f"mark_ready job {job.job_id}", _mark_ready, job.job_id,
+            )
         except BackendError as exc:
-            print(f"[host-proxy] mark_ready failed: {exc}", flush=True)
+            # Encode is on disk and validated, but the DB row never flipped
+            # to ready. Escalate to mark_failed so the row leaves
+            # `processing`; a future requeue will re-run the encode (fast,
+            # since the file already exists and just gets overwritten).
+            err = f"mark_ready exhausted retries: {exc}"
+            print(f"[host-proxy] {err}; escalating to mark_failed", flush=True)
+            try:
+                _retry_finalize(
+                    f"mark_failed (escalated) job {job.job_id}",
+                    _mark_failed, job.job_id, err,
+                )
+            except BackendError as inner:
+                print(
+                    f"[host-proxy] mark_failed (escalated) gave up; job "
+                    f"{job.job_id} stuck in 'processing' until reconciled: "
+                    f"{inner}",
+                    flush=True,
+                )
             continue
         print(
             f"[host-proxy] job {job.job_id} ready ({elapsed:.1f}s)", flush=True

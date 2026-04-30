@@ -16,6 +16,7 @@ import time
 
 from sasha_common.config import get_settings
 from sasha_common.db.models import JobKind
+from sasha_common.ingest.proxy_validate import validate_proxy_or_raise
 from sasha_common.storage import (
     ensure_proxy_layout,
     proxy_path,
@@ -157,4 +158,11 @@ async def run(ctx: JobContext) -> None:
 
     target_partial.replace(target)
     ctx.log(f"proxy: wrote {target} ({target.stat().st_size} bytes)")
+
+    # Post-encode validation. ffmpeg can mux a file that lacks a decodable SPS
+    # — the file is well-formed but unplayable. Raise so the runner flips the
+    # job to failed; the UI then exposes the "Re-encode proxy" recovery path.
+    await asyncio.to_thread(validate_proxy_or_raise, target)
+    ctx.log(f"proxy: validated decodable video packets in {target}")
+
     await ctx.set_progress(100)
