@@ -234,6 +234,7 @@ export function AssemblyTimeline({
   const onClipPointerMove = (e: React.PointerEvent) => {
     const d = dragRef.current;
     if (!d) return;
+    e.stopPropagation();
     const dx = e.clientX - d.startX;
     const dy = e.clientY - d.startY;
     const dxFrames = Math.round(dx / Math.max(0.001, pxPerFrame));
@@ -284,6 +285,7 @@ export function AssemblyTimeline({
   const onClipPointerUp = (e: React.PointerEvent) => {
     const d = dragRef.current;
     if (!d) return;
+    e.stopPropagation();
     (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
     dragRef.current = null;
     if (!draft) return;
@@ -321,14 +323,18 @@ export function AssemblyTimeline({
   };
 
   // Drop a payload from the palette onto a track.
+  // We always call preventDefault on dragover so Safari accepts the drop:
+  // Safari hides custom MIME types from `dataTransfer.types` during dragover
+  // (only exposing them on the actual `drop` event), so a strict
+  // `types.includes(DRAG_MIME)` check would silently reject every drag from
+  // the palette in Safari. The `drop` handler still validates the payload
+  // and bails on garbage, so accepting "any" drag here is safe.
   const onTrackDragOver = (e: DragEvent) => {
-    if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = "copy";
   };
 
   const onTrackDrop = (e: DragEvent, trackIndex: number) => {
-    if (!e.dataTransfer.types.includes(DRAG_MIME)) return;
     e.preventDefault();
     const raw = e.dataTransfer.getData(DRAG_MIME);
     if (!raw) return;
@@ -405,6 +411,7 @@ export function AssemblyTimeline({
         onClick={() => onSelectSegment(null)}
       >
         <div
+          data-playhead-host
           className="relative"
           style={{ width: GUTTER_WIDTH + usableWidth + 16 }}
           onPointerDown={onPlayheadPointerDown}
@@ -419,7 +426,9 @@ export function AssemblyTimeline({
             gutterWidth={GUTTER_WIDTH}
             width={usableWidth}
           />
-          {/* Playhead line spanning the tracks region. */}
+          {/* Playhead line spanning the tracks region. The line itself stays
+              pointer-events:none so it doesn't block clicks on the clips it
+              crosses; only the grip at the top is grabbable. */}
           <div
             className="absolute pointer-events-none z-20"
             style={{
@@ -432,8 +441,45 @@ export function AssemblyTimeline({
             }}
           >
             <div
-              className="absolute -left-1 top-0 w-2 h-2 rotate-45 bg-accent"
-              style={{ borderRadius: 1 }}
+              data-playhead-grip
+              className="absolute -left-2 -top-1 w-4 h-4 rotate-45 bg-accent cursor-ew-resize"
+              style={{
+                borderRadius: 2,
+                pointerEvents: "auto",
+                touchAction: "none",
+              }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                if (e.button !== 0) return;
+                const host = (e.currentTarget as HTMLElement).closest(
+                  "[data-playhead-host]",
+                ) as HTMLElement | null;
+                if (!host) return;
+                playheadDragRef.current.active = true;
+                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+                setPlayheadFrame(xToFrame(e.clientX, host));
+              }}
+              onPointerMove={(e) => {
+                if (!playheadDragRef.current.active) return;
+                e.stopPropagation();
+                const host = (e.currentTarget as HTMLElement).closest(
+                  "[data-playhead-host]",
+                ) as HTMLElement | null;
+                if (!host) return;
+                setPlayheadFrame(xToFrame(e.clientX, host));
+              }}
+              onPointerUp={(e) => {
+                if (!playheadDragRef.current.active) return;
+                e.stopPropagation();
+                playheadDragRef.current.active = false;
+                (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+              }}
+              onPointerCancel={(e) => {
+                if (!playheadDragRef.current.active) return;
+                playheadDragRef.current.active = false;
+                (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+              }}
+              title="Drag to scrub the playhead"
             />
           </div>
           {tracks.map((trackIndex) => {

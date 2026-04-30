@@ -132,6 +132,11 @@ function SegmentChip({ marker, videoFps }: { marker: MarkerRead; videoFps: numbe
       source_fps: videoFps,
     };
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
+    // text/plain fallback: Safari historically filters custom MIME types out
+    // of dataTransfer.types during dragover (only revealing them on drop),
+    // and some external drop targets only see the standard types. The label
+    // is harmless if dropped outside our app.
+    e.dataTransfer.setData("text/plain", marker.label || "marker");
     e.dataTransfer.effectAllowed = "copy";
   };
   const dur = marker.end_frame != null ? marker.end_frame - marker.start_frame : 0;
@@ -185,6 +190,8 @@ function WholeVideoChip({ video }: { video: VideoRead }) {
       source_fps: video.fps ?? 30,
     };
     e.dataTransfer.setData(DRAG_MIME, JSON.stringify(payload));
+    // See SegmentChip — Safari needs a standard type to pass through dragover.
+    e.dataTransfer.setData("text/plain", video.original_filename);
     e.dataTransfer.effectAllowed = "copy";
   };
   if (!video.frame_count || video.frame_count <= 0) return null;
