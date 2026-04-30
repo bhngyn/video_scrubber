@@ -17,6 +17,7 @@ import type {
   AssemblySegmentRead,
   AssemblySegmentUpdate,
   AssemblyUpdate,
+  AudioSyncCandidates,
   AutoClusters,
   BackfillStatus,
   DetectionSummary,
@@ -1096,6 +1097,27 @@ export function useDetectionsAtFrame(
       ),
     enabled: Boolean(videoId) && frame >= 0,
     staleTime: 5_000,
+  });
+}
+
+/**
+ * Audio cross-correlation sync candidates — the SyncReview page's
+ * "Suggest from audio" affordance. On-demand: only enabled when caller
+ * passes ``enabled: true`` to skip the upfront ~hundred-ms FFT pass.
+ */
+export function useAudioSyncCandidates(
+  incidentId: string,
+  options?: { threshold?: number; enabled?: boolean },
+) {
+  const threshold = options?.threshold ?? 0.3;
+  return useQuery({
+    queryKey: ["incident", incidentId, "audio-sync-candidates", threshold] as const,
+    queryFn: () =>
+      api.get<AudioSyncCandidates>(
+        `/api/incidents/${incidentId}/audio-sync-candidates?threshold=${threshold}`,
+      ),
+    enabled: Boolean(incidentId) && (options?.enabled ?? false),
+    staleTime: 60_000,
   });
 }
 
