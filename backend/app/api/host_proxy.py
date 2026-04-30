@@ -26,10 +26,10 @@ from fastapi import APIRouter, Depends, HTTPException, Response, status
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.config import Settings, get_settings
-from sasha_common.db.models import JobKind, JobStatus, ProcessingJob, Video
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
+from video_explorer_common.config import Settings, get_settings
+from video_explorer_common.db.models import JobKind, JobStatus, ProcessingJob, Video
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
 
 from app.schemas.host_proxy import (
     ClaimRequest,

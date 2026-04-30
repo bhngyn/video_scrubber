@@ -18,7 +18,7 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from sasha_common.db.models import Base
+from video_explorer_common.db.models import Base
 
 
 @pytest.fixture(scope="session")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import JobKind, ProcessingJob
+from video_explorer_common.db.models import JobKind, ProcessingJob
 
 
 INITIAL_JOBS: tuple[JobKind, ...] = (JobKind.hash, JobKind.probe)

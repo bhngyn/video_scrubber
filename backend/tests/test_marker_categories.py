@@ -8,7 +8,7 @@ from httpx import AsyncClient
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, AsyncSession
 
-from sasha_common.db.models import Marker, MarkerCategory, MarkerKind, Video, Incident, new_id
+from video_explorer_common.db.models import Marker, MarkerCategory, MarkerKind, Video, Incident, new_id
 
 from app.api.marker_categories import _slugify
 

@@ -31,8 +31,8 @@ import imagehash
 from PIL import Image
 from sqlalchemy import delete
 
-from sasha_common.db.models import JobKind, VideoPhash, phash_to_signed64
-from sasha_common.storage import (
+from video_explorer_common.db.models import JobKind, VideoPhash, phash_to_signed64
+from video_explorer_common.storage import (
     ensure_derived_layout,
     motion_path,
     phashes_path,

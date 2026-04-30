@@ -5,9 +5,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from sasha_common.db.models import Incident, SyncGroup, SyncMember, Video
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
+from video_explorer_common.db.models import Incident, SyncGroup, SyncMember, Video
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
 
 from app.schemas.sync_group import (
     SyncGroupCreate,

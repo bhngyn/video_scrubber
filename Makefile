@@ -1,4 +1,4 @@
-# Sasha — convenience targets
+# Video Explorer — convenience targets
 
 .PHONY: up down build logs ps shell-backend shell-worker migrate test diag clean \
         proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide

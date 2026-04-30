@@ -1,4 +1,4 @@
-"""Sasha waveform peaks — binary format spec + helpers.
+"""Video Explorer waveform peaks — binary format spec + helpers.
 
 Format (little-endian, version 1, 18-byte header):
 

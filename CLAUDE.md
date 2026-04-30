@@ -64,7 +64,7 @@ data/
 - **SyncMember** — `id`, `sync_group_id`, `video_id`, `offset_frames` — per-video offset relative to group t=0
 - **Assembly** — `id`, `incident_id`, `name`, `frame_rate`, `ntsc`, `created_at`. A multi-track sequence scoped to one incident; exports as a `<sequence>` in Premiere XML.
 - **AssemblySegment** — `id`, `assembly_id`, `video_id`, `source_in_frame`, `source_out_frame`, `track_index`, `sequence_start_frame`, `label`, `created_at`. One clip on one track. Same-track segments cannot overlap (server validates; PATCH returns 409).
-- **VideoPhash** — `id`, `video_id`, `frame_number`, `seconds`, `phash` (signed int64; the unsigned 64-bit DCT hash is round-tripped through two's-complement helpers in [common/sasha_common/db/models.py](common/sasha_common/db/models.py) so SQLite can store it as a signed integer).
+- **VideoPhash** — `id`, `video_id`, `frame_number`, `seconds`, `phash` (signed int64; the unsigned 64-bit DCT hash is round-tripped through two's-complement helpers in [common/video_explorer_common/db/models.py](common/video_explorer_common/db/models.py) so SQLite can store it as a signed integer).
 
 Markers store `start_frame` AND `start_seconds`. Frame is canonical; seconds is for display and for systems that don't use frames.
 

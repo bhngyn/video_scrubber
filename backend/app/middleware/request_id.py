@@ -10,7 +10,7 @@ from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 from starlette.responses import Response
 
-from sasha_common.log import bind_contextvars, clear_contextvars
+from video_explorer_common.log import bind_contextvars, clear_contextvars
 
 
 class RequestIdMiddleware(BaseHTTPMiddleware):

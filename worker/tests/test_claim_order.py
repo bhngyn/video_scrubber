@@ -13,7 +13,7 @@ import pytest_asyncio
 import pytest
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from sasha_common.db.models import (
+from video_explorer_common.db.models import (
     Incident,
     JobKind,
     JobStatus,

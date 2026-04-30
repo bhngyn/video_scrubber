@@ -25,9 +25,9 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from sasha_common.db.models import Incident, ProcessingJob, Video
-from sasha_common.db.session import session_factory
-from sasha_common.log import get_logger
+from video_explorer_common.db.models import Incident, ProcessingJob, Video
+from video_explorer_common.db.session import session_factory
+from video_explorer_common.log import get_logger
 
 from app.services.sse_buffer import record as record_sse
 

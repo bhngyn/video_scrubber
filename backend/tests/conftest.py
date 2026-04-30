@@ -20,8 +20,8 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
-from sasha_common.db.models import Base, MarkerCategory, new_id
-from sasha_common.db.session import async_session as real_async_session
+from video_explorer_common.db.models import Base, MarkerCategory, new_id
+from video_explorer_common.db.session import async_session as real_async_session
 
 
 # Default seed mirrors the alembic migration so tests cover the live behaviour.

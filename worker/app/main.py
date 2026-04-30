@@ -5,9 +5,9 @@ import asyncio
 import os
 import signal
 
-from sasha_common.config import get_settings
-from sasha_common.db.session import get_engine
-from sasha_common.log import configure_logging, get_logger
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.session import get_engine
+from video_explorer_common.log import configure_logging, get_logger
 
 from app.runner import run_workers
 

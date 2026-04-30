@@ -13,8 +13,8 @@ import math
 import re
 from pathlib import Path
 
-from sasha_common.db.models import JobKind
-from sasha_common.storage import (
+from video_explorer_common.db.models import JobKind
+from video_explorer_common.storage import (
     ensure_derived_layout,
     motion_path,
 )

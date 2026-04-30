@@ -7,7 +7,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from sasha_common.db.models import Incident, Video, new_id
+from video_explorer_common.db.models import Incident, Video, new_id
 
 
 async def _seed_incident_with_hashes(

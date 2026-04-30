@@ -1,5 +1,5 @@
 /**
- * Thin fetch wrapper around the Sasha backend.
+ * Thin fetch wrapper around the Video Explorer backend.
  * Throws on non-2xx; parses JSON; respects 204 No Content.
  */
 export class ApiError extends Error {

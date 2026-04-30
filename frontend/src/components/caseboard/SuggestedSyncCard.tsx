@@ -31,7 +31,7 @@ interface SuggestedSyncCardProps {
 }
 
 const DISMISSED_KEY = (incidentId: string) =>
-  `sasha:dismissed-sync-suggestions:${incidentId}`;
+  `video-explorer:dismissed-sync-suggestions:${incidentId}`;
 
 function readDismissed(incidentId: string): Set<string> {
   if (typeof window === "undefined") return new Set();

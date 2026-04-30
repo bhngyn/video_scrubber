@@ -19,7 +19,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from sasha_common.config import get_settings
+from video_explorer_common.config import get_settings
 
 
 # Filenames that come from the wild (X/Twitter/Facebook archives) contain ":",

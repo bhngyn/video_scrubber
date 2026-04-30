@@ -19,8 +19,8 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
-from sasha_common.config import get_settings
-from sasha_common.db.models import (
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.models import (
     Assembly,
     AssemblySegment,
     Incident,
@@ -29,8 +29,8 @@ from sasha_common.db.models import (
     SyncMember,
     Video,
 )
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
 
 from app.export.premiere_xml import (
     XmlClip,
@@ -143,7 +143,7 @@ async def _build_assembly_payload(session: AsyncSession, assembly_id: str) -> tu
     )
     body = serialize(tree)
     safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (asm.name or asm.id)) or asm.id
-    return body, f"sasha-assembly-{safe_name}.xml"
+    return body, f"video-explorer-assembly-{safe_name}.xml"
 
 
 def _container_to_host_path(container_path: Path) -> Path:
@@ -342,7 +342,7 @@ async def export_incident_xml(
     incident = await session.get(Incident, incident_id)
     case = incident.case_number if incident else incident_id
     safe_case = "".join(c if c.isalnum() or c in "-_" else "_" for c in case) or incident_id
-    filename = f"sasha-{safe_case}.xml"
+    filename = f"video-explorer-{safe_case}.xml"
     log.info("export_xml", incident_id=incident_id, bytes=len(body))
     return Response(
         content=body,

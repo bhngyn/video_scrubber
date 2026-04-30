@@ -1,4 +1,4 @@
-# Sasha
+# Video Explorer
 
 Self-hosted video investigation tool. See [CLAUDE.md](CLAUDE.md) for the spec.
 

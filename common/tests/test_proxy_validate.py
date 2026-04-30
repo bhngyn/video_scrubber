@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from sasha_common.ingest import proxy_validate
-from sasha_common.ingest.proxy_validate import (
+from video_explorer_common.ingest import proxy_validate
+from video_explorer_common.ingest.proxy_validate import (
     ProxyValidationError,
     ffprobe_video_packet_count,
 )

@@ -6,10 +6,10 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import Incident, Video
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
-from sasha_common.storage import incident_dir
+from video_explorer_common.db.models import Incident, Video
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
+from video_explorer_common.storage import incident_dir
 
 from app.schemas.incident import (
     IncidentCreate,

@@ -37,7 +37,7 @@
     <rect class="original" x="0" y="0" width="252" height="170" rx="6"/>
     <text class="accent" x="14" y="22" font-weight="700">Hard rule</text>
     <text class="label" x="14" y="46">Originals are evidence.</text>
-    <text class="label" x="14" y="64">Sasha never writes to,</text>
+    <text class="label" x="14" y="64">Video Explorer never writes to,</text>
     <text class="label" x="14" y="82">re-encodes, renames, or</text>
     <text class="label" x="14" y="100">moves them.</text>
     <text class="muted" x="14" y="128">All processing reads from</text>

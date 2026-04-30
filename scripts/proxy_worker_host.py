@@ -24,7 +24,7 @@ Env (all optional):
   DATA_ROOT          Absolute host path of the data dir. Default: <repo>/data.
   PROXY_DATA_ROOT    Absolute host path for proxy.mp4 files (e.g. an external
                      drive). Default: same as DATA_ROOT.
-  BACKEND_URL        Base URL of the Sasha backend. Default http://127.0.0.1:666.
+  BACKEND_URL        Base URL of the Video Explorer backend. Default http://127.0.0.1:666.
   PROXY_VT_QUALITY   videotoolbox quality 1-100, higher = better. Default 60
                      (~comparable to libx264 CRF 23 at 720p).
   POLL_INTERVAL      Seconds between empty-claim polls. Default 1.0.
@@ -60,7 +60,7 @@ DATA_ROOT = Path(os.environ.get("DATA_ROOT") or DEFAULT_DATA_ROOT).resolve()
 # next to the other derived assets under DATA_ROOT. When set (typically to an
 # external drive), only the proxy file moves; originals/DB stay under DATA_ROOT.
 # IMPORTANT: this env var must be the *host* path, e.g.
-# /Volumes/MyDrive/sasha-proxies. Inside the container the same name is set to
+# /Volumes/MyDrive/video-explorer-proxies. Inside the container the same name is set to
 # /proxy-data, but this script is host-side and reads the host value directly.
 _PROXY_DATA_ROOT_ENV = os.environ.get("PROXY_DATA_ROOT")
 PROXY_DATA_ROOT = (
@@ -262,9 +262,9 @@ def _job_log_path(job_id: int) -> Path:
 def _ffprobe_video_packet_count(path: Path) -> int:
     """Count decodable video packets in ``path`` via ffprobe.
 
-    Mirrors ``sasha_common.ingest.proxy_validate.ffprobe_video_packet_count``;
+    Mirrors ``video_explorer_common.ingest.proxy_validate.ffprobe_video_packet_count``;
     duplicated here because this script is stdlib-only by design and can't
-    import from sasha_common. Keep the two in sync.
+    import from video_explorer_common. Keep the two in sync.
     """
     args = [
         "ffprobe",
@@ -392,7 +392,7 @@ def _run_proxy(job: ClaimedJob) -> None:
         # Post-encode validation. h264_videotoolbox can mux a file with no
         # decodable SPS; raising here flips the job to failed and the UI's
         # "Re-encode proxy" button can route a retry through the libx264
-        # path. See sasha_common.ingest.proxy_validate.
+        # path. See video_explorer_common.ingest.proxy_validate.
         _validate_proxy_or_raise(target)
         logf.write(f"proxy: validated decodable video packets in {target}\n")
 

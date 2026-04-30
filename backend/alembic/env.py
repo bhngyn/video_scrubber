@@ -9,8 +9,8 @@ from sqlalchemy import pool
 from sqlalchemy.engine import Connection
 from sqlalchemy.ext.asyncio import async_engine_from_config
 
-from sasha_common.config import get_settings
-from sasha_common.db.models import Base
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.models import Base
 
 config = context.config
 

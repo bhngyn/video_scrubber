@@ -1,7 +1,7 @@
 services:
   nginx:
     image: nginx:1.27-alpine
-    container_name: sasha-nginx
+    container_name: video-explorer-nginx
     ports:
       - "127.0.0.1:666:80"
     volumes:
@@ -9,7 +9,7 @@ services:
       - ./data:/data:ro
       # When PROXY_DATA_ROOT is unset, this resolves to ./data — same host
       # inode set as /data above, so existing proxies remain accessible without
-      # migration. When set (e.g. /Volumes/MyDrive/sasha-proxies), nginx serves
+      # migration. When set (e.g. /Volumes/MyDrive/video-explorer-proxies), nginx serves
       # proxies straight off the external drive.
       - "${PROXY_DATA_ROOT:-./data}:/proxy-data:ro"
     depends_on:
@@ -21,7 +21,7 @@ services:
     build:
       context: .
       dockerfile: backend/Dockerfile
-    container_name: sasha-backend
+    container_name: video-explorer-backend
     environment:
       - DATA_ROOT=/data
       - TEST_VIDEOS_ROOT=/test-videos
@@ -50,7 +50,7 @@ services:
     build:
       context: .
       dockerfile: worker/Dockerfile
-    container_name: sasha-worker
+    container_name: video-explorer-worker
     environment:
       - DATA_ROOT=/data
       - TEST_VIDEOS_ROOT=/test-videos
@@ -81,7 +81,7 @@ services:
     build:
       context: .
       dockerfile: frontend/Dockerfile
-    container_name: sasha-frontend
+    container_name: video-explorer-frontend
     environment:
       - NODE_ENV=development
     volumes:

@@ -24,7 +24,7 @@ import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import Video, VideoPhash, phash_to_unsigned64
+from video_explorer_common.db.models import Video, VideoPhash, phash_to_unsigned64
 
 from app.schemas.scene_match import (
     IncidentSceneMatches,

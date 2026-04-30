@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "sasha-common"
+name = "video-explorer-common"
 version = "0.1.0"
-description = "Shared code between Sasha backend and worker."
+description = "Shared code between Video Explorer backend and worker."
 requires-python = ">=3.12"
 dependencies = [
     "sqlalchemy>=2.0",
@@ -18,4 +18,4 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["sasha_common*"]
+include = ["video_explorer_common*"]
