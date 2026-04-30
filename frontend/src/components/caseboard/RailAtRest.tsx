@@ -6,10 +6,14 @@
  * 4xl-wide incident detail page.
  *
  * Expected order, top to bottom:
- *   1. Suggested sync group card (when one applies)
- *   2. Videos card    — pending-job count + add button → IngestPanel modal
+ *   1. Duplicates card — same source uploaded more than once (when present)
+ *   2. Videos card     — pending-job count + add button → IngestPanel modal
  *   3. Sync groups card — count + manage button → SyncGroupsSection modal
  *   4. Assemblies card  — count + manage button → AssembliesSection modal
+ *
+ * Note: the "Suggested matching scene" banner is no longer rendered here —
+ * it's been hoisted to the Case Board's main column so it stays visible
+ * even when the rail shows an inspector instead of this at-rest stack.
  *
  * Each card is a few lines of dense, interpretable text plus one primary
  * action. Consistent border, padding, and type rhythm so the column reads
@@ -33,7 +37,6 @@ import { Modal } from "@/components/Modal";
 import { IngestPanel } from "@/components/IngestPanel";
 import { SyncGroupsSection } from "@/components/SyncGroupsSection";
 import { AssembliesSection } from "@/components/assembly/AssembliesSection";
-import { SuggestedSyncCard } from "./SuggestedSyncCard";
 import {
   useAssemblies,
   useIncidentDuplicates,
@@ -78,8 +81,6 @@ export function RailAtRest({ incidentId, jobsByVideo }: RailAtRestProps) {
 
   return (
     <div className="flex flex-col gap-3">
-      <SuggestedSyncCard incidentId={incidentId} />
-
       <DuplicatesCard incidentId={incidentId} />
 
       <RailCard

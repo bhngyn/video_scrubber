@@ -66,7 +66,7 @@ const KIND_META: Record<Result["kind"], { Icon: typeof Film; label: string }> = 
   marker: { Icon: MapPin, label: "Marker" },
   "sync-group": { Icon: Users, label: "Sync group" },
   assembly: { Icon: Layers, label: "Assembly" },
-  moment: { Icon: Sparkles, label: "Moment" },
+  moment: { Icon: Sparkles, label: "Matching scene" },
   incident: { Icon: Tag, label: "Incident" },
 };
 
@@ -210,7 +210,7 @@ export function CommandPalette() {
             .slice(0, 3)
             .map((w) => videoNameById.get(w.video_id) ?? "")
             .filter(Boolean)
-            .join(" · ") || "moment",
+            .join(" · ") || "matching scene",
           moment,
           videoIdForRoute: ref.video_id,
           frameForRoute: ref.start_frame,
@@ -305,7 +305,7 @@ export function CommandPalette() {
         >
           <Dialog.Title className="sr-only">Search</Dialog.Title>
           <Dialog.Description className="sr-only">
-            Search markers, videos, sync groups, assemblies, and moments.
+            Search markers, videos, sync groups, assemblies, and matching scenes.
           </Dialog.Description>
           <div className="flex items-center gap-2 px-3 h-11 border-b border-border">
             <Search size={16} className="text-ink-tertiary" />
@@ -316,7 +316,7 @@ export function CommandPalette() {
               onKeyDown={onKeyDown}
               placeholder={
                 incidentId
-                  ? "Search markers, videos, moments…"
+                  ? "Search markers, videos, scenes…"
                   : "Search incidents…"
               }
               className="flex-1 bg-transparent outline-none text-sm text-ink-primary placeholder-ink-tertiary"

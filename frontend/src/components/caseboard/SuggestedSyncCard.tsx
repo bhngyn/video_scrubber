@@ -1,10 +1,15 @@
 /**
- * "Suggested sync group" card on the activity rail at rest.
+ * "Suggested matching scene" banner — surfaces the highest-confidence
+ * cross-camera scene that the investigator hasn't synced yet, so the path
+ * from "we have phash matches" to "we have a sync group" is one click.
  *
- * Surfaces the highest-confidence multi-witness moments that are not already
- * captured by an existing sync group. Click to accept (creates the group with
- * phash-derived offsets) or dismiss (stored in localStorage so the
- * suggestion doesn't return for that cluster).
+ * Lives at the top of the Case Board (above the tab strip) so it stays
+ * visible even when the rail shows an inspector. Self-hides when there's
+ * no auto-syncable candidate at the current similarity threshold.
+ *
+ * Accept → POST /sync-groups with phash-derived offsets, then navigate to
+ * SyncReview. Dismiss → localStorage so this same scene won't suggest again
+ * for this incident.
  */
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
@@ -95,7 +100,7 @@ export function SuggestedSyncCard({ incidentId }: SuggestedSyncCardProps) {
     try {
       const offsets = syncOffsetsForMoment(candidate, fpsMap(videos));
       const created = await createSyncGroup.mutateAsync({
-        name: `Auto · ${formatTimecode(candidate.representative_seconds)}`,
+        name: `Scene · ${formatTimecode(candidate.representative_seconds)}`,
         members: offsets.map((o) => ({
           video_id: o.video_id,
           offset_frames: o.offset_frames,
@@ -124,12 +129,15 @@ export function SuggestedSyncCard({ incidentId }: SuggestedSyncCardProps) {
       </span>
       <div className="flex-1 min-w-0">
         <div className="text-prose-sm text-ink-primary">
-          Suggested sync group
+          Suggested matching scene
         </div>
-        <div className="text-prose-xs text-ink-tertiary mt-0.5 font-tabular">
-          {candidate.witness_count} cameras · Δ
-          {Math.round(candidate.mean_distance)} ·{" "}
-          {formatTimecode(candidate.representative_seconds)}
+        <div className="text-prose-xs text-ink-tertiary mt-0.5">
+          {candidate.witness_count} cameras captured what looks like the same
+          scene around{" "}
+          <span className="font-tabular text-ink-secondary">
+            {formatTimecode(candidate.representative_seconds)}
+          </span>
+          . Sync them together?
         </div>
         <div className="mt-2 flex gap-2">
           <button

@@ -117,9 +117,8 @@ export function VisionAccelerationSection() {
               </p>
               <p className="text-ink-tertiary">
                 Without this, vision still works but runs CPU-only inside
-                the worker container — roughly 5-10× slower. The user-
-                facing features (People &amp; Things tab, crop search) work
-                either way.
+                the worker container — roughly 5-10× slower. The
+                user-facing features that depend on it work either way.
               </p>
             </div>
           )}

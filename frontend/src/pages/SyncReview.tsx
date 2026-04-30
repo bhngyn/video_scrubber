@@ -9,14 +9,14 @@
 import { useRef, useState, useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, Pause, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, Layers, Pause, Play } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
 import { LivePreviewRow } from "@/components/sync/LivePreviewRow";
 import { MultiLaneSyncTimeline } from "@/components/sync/MultiLaneSyncTimeline";
 import { api } from "@/lib/api";
-import { useSyncGroup } from "@/lib/queries";
+import { useAssemblies, useSyncGroup } from "@/lib/queries";
 import type { VideoRead } from "@/lib/types";
 import { usePlayhead } from "@/store/playhead";
 import { formatFrameLabel, formatTimecode } from "@/util/frames";
@@ -24,6 +24,7 @@ import { formatFrameLabel, formatTimecode } from "@/util/frames";
 export default function SyncReview() {
   const { id: incidentId = "", sgId = "" } = useParams<{ id: string; sgId: string }>();
   const { data: group } = useSyncGroup(sgId);
+  const { data: assemblies = [] } = useAssemblies(incidentId);
 
   const memberVideos = useQuery({
     queryKey: ["sync", sgId, "videos"],
@@ -83,15 +84,34 @@ export default function SyncReview() {
     );
   }
 
+  // Forward navigation: once alignment is locked, the next stop in the
+  // workflow is composing an assembly with these clips. If at least one
+  // assembly already exists for the incident, jump straight to the most
+  // recent; otherwise the link goes to the incident's assemblies modal.
+  const forwardAssembly = assemblies[0];
+  const forwardHref = forwardAssembly
+    ? `/incidents/${incidentId}/assemblies/${forwardAssembly.id}`
+    : `/incidents/${incidentId}`;
+
   return (
     <AppShell
       rightSlot={
-        <Link
-          to={`/incidents/${incidentId}`}
-          className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
-        >
-          <ChevronLeft size={12} /> back to incident
-        </Link>
+        <div className="flex items-center gap-3">
+          <Link
+            to={`/incidents/${incidentId}`}
+            className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
+          >
+            <ChevronLeft size={12} /> back to incident
+          </Link>
+          <Link
+            to={forwardHref}
+            className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
+          >
+            <Layers size={12} />
+            {forwardAssembly ? "Open in assembly" : "Pick an assembly"}
+            <ChevronRight size={12} />
+          </Link>
+        </div>
       }
     >
       <div className="flex flex-col flex-1 min-h-0">

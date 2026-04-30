@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ChevronLeft, Download, Trash2 } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, Send, Trash2 } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
@@ -144,6 +144,15 @@ export default function AssemblyBuilder() {
             className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
           >
             <ChevronLeft size={12} /> back to incident
+          </Link>
+          <Link
+            to={`/incidents/${incidentId}/deliver`}
+            className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
+            title="Run delivery pre-flight and export the full incident"
+          >
+            <Send size={12} />
+            Deliver
+            <ChevronRight size={12} />
           </Link>
         </div>
       }

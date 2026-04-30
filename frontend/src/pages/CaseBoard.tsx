@@ -1,21 +1,30 @@
 /**
- * Case Board — the new home of an incident.
+ * Case Board — the home of an incident.
  *
- * Two-column layout:
+ * The investigator's job here is multi-camera scene matching: find shots
+ * that resemble each other across cameras, align them, and compose the
+ * cut. The page leans into that:
  *
- *   Left (~70%): three tabs — Timeline / Moments / Markers. The Timeline tab
- *   renders the multi-lane MasterTimeline. The Moments tab is the phash
- *   cluster list. The Markers tab is every marker in the incident.
+ *   Left (~70%): three tabs — Timeline / Scenes / Markers. Timeline shows
+ *   every camera as a lane; Scenes is the phash-cluster list of matching
+ *   shots; Markers is every marker in the incident. A persistent
+ *   "Suggested matching scene" banner sits above the tabs whenever an
+ *   auto-syncable cluster is available — promoted out of the rail so it
+ *   doesn't hide on selection.
  *
- *   Right (~30%): the activity rail. Empty at rest save for an incident
- *   header, counts, the SuggestedSyncCard, and the existing Ingest /
- *   SyncGroups / Assemblies sections in a compact stack. When a moment,
- *   marker, or video is selected on the left, the rail becomes that thing's
- *   inspector — same column, same width, no page swap.
+ *   Right (~30%): the activity rail. When a matching scene, marker, or
+ *   video is selected on the left, the rail becomes that thing's
+ *   inspector. Otherwise it shows the rail-at-rest stack (Videos, Sync
+ *   groups, Assemblies, Duplicates).
  *
- * Selection state lives in `useCaseBoardSelection` so switching tabs doesn't
- * lose context. The MultiAnglePlayer is mounted at the page level so any
- * inspector can summon it without hoisting state up.
+ * The phash similarity threshold lives in the workspace header so it's
+ * always reachable — it's the primary control for "loose vs strict"
+ * scene matching, and it drives every consumer (timeline marks, scenes
+ * list, suggested-scene banner, inspectors).
+ *
+ * Selection state lives in `useCaseBoardSelection` so switching tabs
+ * doesn't lose context. The MultiAnglePlayer is mounted at the page level
+ * so any inspector can summon it without hoisting state up.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
@@ -27,7 +36,6 @@ import {
   MapPin,
   Sparkles,
   Trash2,
-  Users,
   Video as VideoIcon,
 } from "lucide-react";
 
@@ -39,11 +47,12 @@ import { Modal } from "@/components/Modal";
 import { MasterTimeline } from "@/components/caseboard/MasterTimeline";
 import { MomentsList } from "@/components/caseboard/MomentsList";
 import { AllMarkersTable } from "@/components/caseboard/AllMarkersTable";
-import { PeopleAndThingsTab } from "@/components/caseboard/PeopleAndThingsTab";
 import { MarkerInspector } from "@/components/caseboard/MarkerInspector";
 import { MomentInspector } from "@/components/caseboard/MomentInspector";
 import { VideoInspector } from "@/components/caseboard/VideoInspector";
 import { RailAtRest } from "@/components/caseboard/RailAtRest";
+import { SuggestedSyncCard } from "@/components/caseboard/SuggestedSyncCard";
+import { ThresholdChip } from "@/components/caseboard/ThresholdChip";
 import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { useAutosave } from "@/hooks/useAutosave";
 import {
@@ -185,14 +194,17 @@ export default function CaseBoard() {
   const counts = {
     videos: videos.length,
     markers: markers.length,
-    moments: moments.length,
+    scenes: moments.length,
     assemblies: assemblies.length,
   };
 
   return (
     <AppShell
       rightSlot={
-        <AutosaveIndicator state={aggregate} errorMessage={aggregateError} />
+        <div className="flex items-center gap-3">
+          <ThresholdChip />
+          <AutosaveIndicator state={aggregate} errorMessage={aggregateError} />
+        </div>
       }
     >
       <div className="flex-1 grid grid-cols-[1fr_360px] gap-6 px-6 py-5 min-h-0">
@@ -234,6 +246,14 @@ export default function CaseBoard() {
             <CountBar counts={counts} />
           </div>
 
+          {/* Persistent "Suggested matching scene" banner — promoted out of
+              the rail-at-rest so it stays visible even when an inspector is
+              showing on the right. Self-hides when no auto-sync candidate
+              exists at the current threshold. */}
+          <div className="mt-3">
+            <SuggestedSyncCard incidentId={incident.id} />
+          </div>
+
           <Tabs value={tab} onChange={setTab} counts={counts} />
 
           {/* Tab body fills the rest of the column, scrollable */}
@@ -251,13 +271,8 @@ export default function CaseBoard() {
                 />
               </div>
             )}
-            {tab === "moments" && <MomentsList incidentId={incident.id} />}
+            {tab === "scenes" && <MomentsList incidentId={incident.id} />}
             {tab === "markers" && <AllMarkersTable incidentId={incident.id} />}
-            {tab === "people" && (
-              <div className="h-full flex flex-col min-h-0">
-                <PeopleAndThingsTab incidentId={incident.id} />
-              </div>
-            )}
           </div>
 
           <button
@@ -372,9 +387,8 @@ export default function CaseBoard() {
 interface Counts {
   videos: number;
   markers: number;
-  moments: number;
+  scenes: number;
   assemblies: number;
-  people?: number;
 }
 
 function CountBar({
@@ -387,7 +401,7 @@ function CountBar({
   const items: Array<{ label: string; value: number; Icon: typeof VideoIcon }> = [
     { label: "videos", value: counts.videos, Icon: VideoIcon },
     { label: "markers", value: counts.markers, Icon: MapPin },
-    { label: "moments", value: counts.moments, Icon: Sparkles },
+    { label: "matching scenes", value: counts.scenes, Icon: Sparkles },
     { label: "assemblies", value: counts.assemblies, Icon: Film },
   ];
   return (
@@ -446,9 +460,8 @@ function Tabs({
 }) {
   const items: Array<{ key: CaseBoardTab; label: string; count: number; Icon: typeof Clock }> = [
     { key: "timeline", label: "Timeline", count: counts.videos, Icon: Clock },
-    { key: "moments", label: "Moments", count: counts.moments, Icon: Sparkles },
+    { key: "scenes", label: "Scenes", count: counts.scenes, Icon: Sparkles },
     { key: "markers", label: "Markers", count: counts.markers, Icon: MapPin },
-    { key: "people", label: "People & Things", count: counts.people ?? 0, Icon: Users },
   ];
   return (
     <div className="mt-4 flex items-center gap-1 border-b border-border" role="tablist">

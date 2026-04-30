@@ -1,12 +1,15 @@
 /**
- * Moments tab content. Each row is a phash cluster — a single event in the
- * world, witnessed from N angles. Multi-thumbnail strip on the left,
- * confidence pip + witness count + duration on the right.
+ * Scenes tab content. Each row is a phash cluster — one matching scene
+ * captured by N cameras (similar shot, similar framing, similar moment in
+ * time). Multi-thumbnail strip on the left; confidence pip + witness
+ * count + duration on the right.
  *
- * The threshold slider drives the underlying scene-match query (and thus
- * the master timeline marks) via the shared `useCaseBoardSelection` store.
+ * The similarity threshold lives globally in the workspace header
+ * (`ThresholdChip`) and drives this query plus the master-timeline marks
+ * and the suggested-scene banner — single source of truth via
+ * `useCaseBoardSelection.threshold`.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { Layers, Sparkles } from "lucide-react";
 
 import { computeMoments, type Moment } from "@/lib/moments";
@@ -27,7 +30,6 @@ interface MomentsListProps {
 
 export function MomentsList({ incidentId }: MomentsListProps) {
   const threshold = useCaseBoardSelection((s) => s.threshold);
-  const setThreshold = useCaseBoardSelection((s) => s.setThreshold);
   const selectedMomentId = useCaseBoardSelection((s) => s.selectedMomentId);
   const hoverMomentId = useCaseBoardSelection((s) => s.hoverMomentId);
   const { data: scene } = useIncidentSceneMatches(incidentId, threshold);
@@ -49,22 +51,28 @@ export function MomentsList({ incidentId }: MomentsListProps) {
         <div className="flex items-center justify-between">
           <div className="text-prose-base text-ink-primary inline-flex items-center gap-2">
             <Sparkles size={14} className="text-accent" />
-            <span>{moments.length} moment{moments.length === 1 ? "" : "s"}</span>
+            <span>
+              {moments.length} matching scene
+              {moments.length === 1 ? "" : "s"}
+            </span>
           </div>
-          <ThresholdSlider value={threshold} onChange={setThreshold} />
+          <span className="text-prose-xs text-ink-tertiary font-tabular">
+            Δ{threshold}
+          </span>
         </div>
         <div className="text-prose-xs text-ink-tertiary mt-1.5">
-          Each row is one event in the world, seen from N angles. Click to
-          inspect, then watch as multi-angle, save as a sync group, or add
-          to an assembly.
+          Each row groups shots that look alike across cameras — same view,
+          similar framing, near the same moment in time. Click to inspect,
+          watch as multi-angle, save as a sync group, or add to an assembly.
+          Adjust similarity in the header to widen or tighten the search.
         </div>
       </div>
       {moments.length === 0 && (
         <div className="px-6 py-12 text-center text-prose-sm text-ink-tertiary">
-          No phash matches at threshold {threshold}.
+          No matching scenes at this similarity (Δ{threshold}).
           <br />
           {scene
-            ? "Loosen the threshold to see weaker matches."
+            ? "Loosen the similarity in the header to see weaker matches."
             : "Waiting for the phash job to complete on each video."}
         </div>
       )}
@@ -183,42 +191,3 @@ function WitnessThumbs({
   );
 }
 
-function ThresholdSlider({
-  value,
-  onChange,
-}: {
-  value: number;
-  onChange: (n: number) => void;
-}) {
-  // Local draft for visual feedback during drag; commit to the store (which
-  // re-fetches the scene-match query) only after a 200 ms quiet window.
-  // Without this debounce, dragging the slider 0→20 fires ~20 distinct
-  // backend NumPy brute-forces and accumulates 20 stale React Query caches.
-  const [draft, setDraft] = useState(value);
-  useEffect(() => {
-    setDraft(value);
-  }, [value]);
-  useEffect(() => {
-    if (draft === value) return;
-    const id = window.setTimeout(() => onChange(draft), 200);
-    return () => window.clearTimeout(id);
-  }, [draft, value, onChange]);
-
-  return (
-    <label className="inline-flex items-center gap-2 text-prose-xs text-ink-tertiary">
-      <span className="uppercase tracking-wider text-[10px]">Δ</span>
-      <input
-        type="range"
-        min={0}
-        max={20}
-        value={draft}
-        onChange={(e) => setDraft(Number(e.target.value))}
-        className="w-24 accent-accent"
-        aria-label="Hamming distance threshold"
-      />
-      <span className="font-tabular text-ink-secondary w-6 text-right">
-        {draft}
-      </span>
-    </label>
-  );
-}

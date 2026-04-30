@@ -138,7 +138,7 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
             autoFocus
             value={label}
             onChange={(e) => setLabel(e.target.value)}
-            placeholder="What's at this moment?"
+            placeholder="What's happening here?"
           />
         </Field>
 
