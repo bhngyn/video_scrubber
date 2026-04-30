@@ -2,6 +2,7 @@ import { Link, useLocation } from "react-router-dom";
 import { Settings as SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
+import { BackfillBanner } from "@/components/BackfillBanner";
 import { QueueBadge } from "@/components/QueueBadge";
 import { cn } from "@/lib/cn";
 
@@ -50,6 +51,7 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
           </Link>
         </div>
       </header>
+      <BackfillBanner />
       <main className="flex-1 flex flex-col">{children}</main>
     </div>
   );

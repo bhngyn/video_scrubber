@@ -8,6 +8,7 @@ import { CategoryGlyph } from "@/components/CategoryGlyph";
 import { Field, TextInput } from "@/components/Field";
 import { IconPicker } from "@/components/IconPicker";
 import { Modal } from "@/components/Modal";
+import { VisionAccelerationSection } from "@/components/VisionAccelerationSection";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
 import {
@@ -41,6 +42,8 @@ export default function Settings() {
             Customise the marker palette your investigators pick from.
           </p>
         </header>
+
+        <VisionAccelerationSection />
 
         <StorageSection />
 
