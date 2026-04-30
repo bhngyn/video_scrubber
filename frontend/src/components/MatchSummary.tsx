@@ -227,7 +227,7 @@ export function MatchSummary({
               "bg-card",
             )}
             style={{ height: STRIP_HEIGHT }}
-            aria-label={`${bands.length} similar moments across ${partners.length} other clips`}
+            aria-label={`${bands.length} similar scenes across ${partners.length} other clips`}
             role="button"
           />
           <div className="shrink-0 text-xs text-ink-secondary leading-tight">

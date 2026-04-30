@@ -1,13 +1,14 @@
 import { Route, Routes } from "react-router-dom";
 
 import IncidentsList from "./pages/IncidentsList";
-import CaseBoard from "./pages/CaseBoard";
-import Deliver from "./pages/Deliver";
+import BrowseMode from "./pages/BrowseMode";
+import DeliverMode from "./pages/Deliver";
 import SearchPage from "./pages/Search";
 import Settings from "./pages/Settings";
-import VideoReview from "./pages/VideoReview";
-import SyncReview from "./pages/SyncReview";
-import AssemblyBuilder from "./pages/AssemblyBuilder";
+import MarkMode from "./pages/VideoReview";
+import SyncMode from "./pages/SyncReview";
+import ComposeMode from "./pages/AssemblyBuilder";
+import WorkspaceLayout from "./components/workspace/WorkspaceLayout";
 import { CommandPalette } from "./components/CommandPalette";
 import { TooltipProvider } from "./components/Tooltip";
 
@@ -19,11 +20,16 @@ export default function App() {
         <Route path="/" element={<IncidentsList />} />
         <Route path="/search" element={<SearchPage />} />
         <Route path="/settings" element={<Settings />} />
-        <Route path="/incidents/:id" element={<CaseBoard />} />
-        <Route path="/incidents/:id/deliver" element={<Deliver />} />
-        <Route path="/incidents/:id/videos/:videoId" element={<VideoReview />} />
-        <Route path="/incidents/:id/sync-groups/:sgId" element={<SyncReview />} />
-        <Route path="/incidents/:id/assemblies/:aid" element={<AssemblyBuilder />} />
+        {/* v3 — single workspace per incident, modes selected by URL.
+            WorkspaceLayout owns the chrome (header, mode strip, threshold,
+            multi-angle dock); each child renders the active mode body. */}
+        <Route path="/incidents/:id" element={<WorkspaceLayout />}>
+          <Route index element={<BrowseMode />} />
+          <Route path="videos/:videoId" element={<MarkMode />} />
+          <Route path="sync-groups/:sgId" element={<SyncMode />} />
+          <Route path="assemblies/:aid" element={<ComposeMode />} />
+          <Route path="deliver" element={<DeliverMode />} />
+        </Route>
       </Routes>
     </TooltipProvider>
   );

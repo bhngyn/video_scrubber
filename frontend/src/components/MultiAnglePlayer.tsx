@@ -218,7 +218,7 @@ export function MultiAnglePlayer({
         >
           <Dialog.Title className="sr-only">Multi-angle preview</Dialog.Title>
           <Dialog.Description className="sr-only">
-            {angles.length} synchronized angles of one moment.
+            {angles.length} synchronized angles of one matching scene.
           </Dialog.Description>
           <header className="flex items-center justify-between px-4 h-11 border-b border-border">
             <div className="flex items-baseline gap-2">

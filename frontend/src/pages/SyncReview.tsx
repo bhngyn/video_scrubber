@@ -1,17 +1,19 @@
 /**
- * Multi-video sync review.
+ * Sync mode (v3) — formerly the SyncReview page.
  *
- * Compact layout: a single live-video preview row fills the upper half of the
- * viewport (one tile per source, all driven by the shared playhead with their
- * per-member offset_frames). The multi-lane sync timeline sits below for
- * alignment editing (drag, snap, marker click, ←/→ nudge, REF pin).
+ * Compact layout: a single live-video preview row fills the upper half of
+ * the viewport (one tile per source, all driven by the shared playhead with
+ * their per-member offset_frames). The multi-lane sync timeline sits below
+ * for alignment editing (drag, snap, marker click, ←/→ nudge, REF pin).
+ *
+ * Chrome (header / mode strip / threshold chip / multi-angle dock) is
+ * provided by WorkspaceLayout — this component owns only the body.
  */
 import { useRef, useState, useEffect } from "react";
-import { Link, useParams } from "react-router-dom";
+import { useOutletContext, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ChevronLeft, Pause, Play } from "lucide-react";
+import { Pause, Play } from "lucide-react";
 
-import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
 import { LivePreviewRow } from "@/components/sync/LivePreviewRow";
 import { MultiLaneSyncTimeline } from "@/components/sync/MultiLaneSyncTimeline";
@@ -19,11 +21,20 @@ import { api } from "@/lib/api";
 import { useSyncGroup } from "@/lib/queries";
 import type { VideoRead } from "@/lib/types";
 import { usePlayhead } from "@/store/playhead";
+import { useWorkspace } from "@/store/workspace";
 import { formatFrameLabel, formatTimecode } from "@/util/frames";
+import type { WorkspaceContext } from "@/components/workspace/WorkspaceLayout";
 
-export default function SyncReview() {
-  const { id: incidentId = "", sgId = "" } = useParams<{ id: string; sgId: string }>();
+export default function SyncMode() {
+  const { incident } = useOutletContext<WorkspaceContext>();
+  const incidentId = incident.id;
+  const { sgId = "" } = useParams<{ sgId: string }>();
   const { data: group } = useSyncGroup(sgId);
+
+  const rememberSyncGroup = useWorkspace((s) => s.rememberSyncGroup);
+  useEffect(() => {
+    if (sgId) rememberSyncGroup(incidentId, sgId);
+  }, [incidentId, sgId, rememberSyncGroup]);
 
   const memberVideos = useQuery({
     queryKey: ["sync", sgId, "videos"],
@@ -75,26 +86,14 @@ export default function SyncReview() {
 
   if (!group) {
     return (
-      <AppShell>
-        <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
-          Loading…
-        </div>
-      </AppShell>
+      <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
+        Loading…
+      </div>
     );
   }
 
   return (
-    <AppShell
-      rightSlot={
-        <Link
-          to={`/incidents/${incidentId}`}
-          className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
-        >
-          <ChevronLeft size={12} /> back to incident
-        </Link>
-      }
-    >
-      <div className="flex flex-col flex-1 min-h-0">
+    <div className="flex flex-col flex-1 min-h-0">
         {/* Compact toolbar: group name + transport + TC. Replaces the old
             group-name row, ALIGNMENT instructions row, and footer. */}
         <div className="h-9 shrink-0 border-b border-border bg-panel px-3 flex items-center gap-3 text-sm">
@@ -131,15 +130,14 @@ export default function SyncReview() {
           />
         )}
 
-        {/* Visual alignment editor */}
-        {videos.length > 0 && (
-          <MultiLaneSyncTimeline
-            group={group}
-            videos={videos}
-            primaryMemberId={group.members[primaryIdx]?.id ?? null}
-          />
-        )}
-      </div>
-    </AppShell>
+      {/* Visual alignment editor */}
+      {videos.length > 0 && (
+        <MultiLaneSyncTimeline
+          group={group}
+          videos={videos}
+          primaryMemberId={group.members[primaryIdx]?.id ?? null}
+        />
+      )}
+    </div>
   );
 }

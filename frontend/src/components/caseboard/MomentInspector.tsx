@@ -1,11 +1,13 @@
 /**
- * Activity-rail inspector for a selected moment.
+ * Activity-rail inspector for a selected matching scene — one phash
+ * cluster, observed by N cameras.
  *
  * Three primary actions, all wired to existing API endpoints:
  *
- *   - Watch as multi-angle  → opens MultiAnglePlayer (no persistence)
- *   - Save as sync group    → POST /incidents/{id}/sync-groups
- *   - Add witnesses to assembly → POST /assemblies/{id}/segments per witness
+ *   - Watch as multi-angle      → opens MultiAnglePlayer (no persistence)
+ *   - Save as sync group        → POST /incidents/{id}/sync-groups
+ *   - Send scene to assembly    → POST /assemblies/{id}/segments per witness
+ *     (or create a new assembly if none exist)
  *
  * The list of witnesses is sorted by start_seconds (the camera that started
  * recording earliest first); each row shows filename, source frame range,
@@ -21,6 +23,7 @@ import { SpriteThumbnail } from "../SpriteThumbnail";
 import {
   useAddAssemblySegment,
   useAssemblies,
+  useCreateAssembly,
   useCreateSyncGroup,
   useIncidentVideos,
 } from "@/lib/queries";
@@ -30,7 +33,7 @@ import {
   type Moment,
 } from "@/lib/moments";
 import { useCaseBoardSelection } from "@/store/caseBoardSelection";
-import { nextOpenTrack, nextSequenceStartFrame } from "@/lib/assembly";
+import { segmentsForMatchingScene } from "@/lib/assembly";
 import { formatFrameLabel, formatTimecode } from "@/util/frames";
 import type { AssemblyRead, VideoRead } from "@/lib/types";
 import { cn } from "@/lib/cn";
@@ -45,8 +48,10 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
   const { data: videos = [] } = useIncidentVideos(incidentId);
   const { data: assemblies = [] } = useAssemblies(incidentId);
   const createSyncGroup = useCreateSyncGroup(incidentId);
+  const createAssembly = useCreateAssembly(incidentId);
   const [savingSync, setSavingSync] = useState(false);
   const [showAssemblyPicker, setShowAssemblyPicker] = useState(false);
+  const [creatingAssembly, setCreatingAssembly] = useState(false);
 
   const videoById = new Map<string, VideoRead>();
   for (const v of videos) videoById.set(v.id, v);
@@ -59,7 +64,7 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
     try {
       const offsets = syncOffsetsForMoment(moment, fpsMap(videos));
       const created = await createSyncGroup.mutateAsync({
-        name: `Moment ${formatTimecode(moment.representative_seconds)}`,
+        name: `Scene ${formatTimecode(moment.representative_seconds)}`,
         members: offsets.map((o) => ({
           video_id: o.video_id,
           offset_frames: o.offset_frames,
@@ -76,7 +81,7 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
       <header className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <div className="text-prose-xs uppercase tracking-wider text-ink-tertiary">
-            Moment
+            Matching scene
           </div>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-prose-xl text-ink-primary font-tabular">
@@ -84,9 +89,10 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
             </span>
             <ConfidencePip distance={Math.round(moment.mean_distance)} />
           </div>
-          <div className="mt-1 text-prose-xs text-ink-tertiary font-tabular">
-            {moment.witness_count} witnesses · Δ{Math.round(moment.mean_distance)} mean ·{" "}
-            {moment.band_count} bands
+          <div className="mt-1 text-prose-xs text-ink-tertiary">
+            <span className="font-tabular">{moment.witness_count}</span>{" "}
+            cameras captured this scene · mean similarity{" "}
+            <span className="font-tabular">Δ{Math.round(moment.mean_distance)}</span>
           </div>
         </div>
         <button
@@ -147,7 +153,7 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
         <Button
           variant="primary"
           onClick={onMultiAngle}
-          aria-label="Watch as multi-angle"
+          aria-label="Watch this scene as multi-angle"
         >
           <Play size={14} /> Watch as multi-angle
         </Button>
@@ -155,7 +161,7 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
           variant="secondary"
           onClick={onSaveSync}
           disabled={savingSync}
-          aria-label="Save as sync group"
+          aria-label="Save matching scene as sync group"
         >
           {savingSync ? (
             <Loader2 size={14} className="animate-spin" />
@@ -164,17 +170,38 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
           )}
           Save as sync group
         </Button>
-        <Button
-          variant="secondary"
-          onClick={() => setShowAssemblyPicker((v) => !v)}
-          disabled={assemblies.length === 0}
-          aria-label="Add witnesses to assembly"
-        >
-          <Layers size={14} />
-          {assemblies.length === 0
-            ? "No assemblies — create one first"
-            : "Add witnesses to assembly…"}
-        </Button>
+        {assemblies.length === 0 ? (
+          <Button
+            variant="secondary"
+            onClick={async () => {
+              setCreatingAssembly(true);
+              try {
+                const a = await createAssembly.mutateAsync({});
+                navigate(`/incidents/${incidentId}/assemblies/${a.id}`);
+              } finally {
+                setCreatingAssembly(false);
+              }
+            }}
+            disabled={creatingAssembly}
+            aria-label="Create a new assembly"
+          >
+            {creatingAssembly ? (
+              <Loader2 size={14} className="animate-spin" />
+            ) : (
+              <Layers size={14} />
+            )}
+            Create an assembly to send this scene to
+          </Button>
+        ) : (
+          <Button
+            variant="secondary"
+            onClick={() => setShowAssemblyPicker((v) => !v)}
+            aria-label="Send matching scene to assembly"
+          >
+            <Layers size={14} />
+            Send scene to assembly…
+          </Button>
+        )}
         {showAssemblyPicker && (
           <AssemblyPicker
             incidentId={incidentId}
@@ -232,19 +259,12 @@ function AssemblyAddRow({
   const onAdd = async () => {
     setBusy(true);
     try {
-      // Determine the right starting track and master frame. Stack each
-      // witness on the next available track, all sharing a sequence_start_frame.
-      const sequenceStartFrame = nextSequenceStartFrame(assembly);
-      const trackBase = nextOpenTrack(assembly);
-      let i = 0;
-      for (const w of moment.witnesses) {
-        await add.mutateAsync({
-          video_id: w.video_id,
-          source_in_frame: w.start_frame,
-          source_out_frame: w.end_frame,
-          track_index: trackBase + i++,
-          sequence_start_frame: sequenceStartFrame,
-        });
+      // Stack each witness on the next available track, all sharing the same
+      // sequence_start_frame so the angles align at the cut. Math lives in
+      // `segmentsForMatchingScene` so it's testable in isolation.
+      const segments = segmentsForMatchingScene(moment, assembly);
+      for (const segment of segments) {
+        await add.mutateAsync(segment);
       }
       onDone();
     } finally {

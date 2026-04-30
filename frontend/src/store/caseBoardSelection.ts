@@ -2,18 +2,23 @@
  * Case Board selection state.
  *
  * The activity rail (right column) is empty by default and renders one of
- * three inspectors when something is selected: a moment, a marker, or a
- * video. The store also tracks which tab the left column is on (timeline /
- * moments / markers) so switching tabs doesn't reset selection.
+ * three inspectors when something is selected: a matching scene, a marker,
+ * or a video. The store also tracks which tab the left column is on
+ * (timeline / scenes / markers) so switching tabs doesn't reset selection.
+ *
+ * Note: "moment" in this codebase is a phash cluster — i.e. a *matching
+ * scene* observed across cameras. The internal field names retain "moment"
+ * for now to keep the diff surface tight; user-visible surfaces use
+ * "matching scene" / "scene".
  *
  * `hoverMomentId` is intentionally separate from `selectedMomentId` so the
  * MasterTimeline can highlight cross-lane phash bands on hover without
  * clobbering the inspector selection. Hover is set by the timeline mark
- * mouseenter/leave handlers and by the MomentsList row hover.
+ * mouseenter/leave handlers and by the scenes-tab row hover.
  */
 import { create } from "zustand";
 
-export type CaseBoardTab = "timeline" | "moments" | "markers" | "people";
+export type CaseBoardTab = "timeline" | "scenes" | "markers";
 
 interface CaseBoardSelectionState {
   tab: CaseBoardTab;
