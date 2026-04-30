@@ -1,7 +1,11 @@
-# Sasha — local data, build artifacts, IDE files
+# Local data, build artifacts, IDE files
 data/
 test videos/
 test-videos/
+
+# Handover / archive bundles
+*.tar.gz
+*.tgz
 
 # Python
 __pycache__/
