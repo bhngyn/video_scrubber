@@ -32,7 +32,7 @@ const INSTALL_CMD = "make install-proxy-launchd";
 
 export function ProxyAccelerationSection() {
   const { data, isLoading } = useWorkersStatus();
-  const proxy = data?.workers.find((w) => w.kind === "host_proxy_worker");
+  const proxy = data?.workers?.find((w) => w.kind === "host_proxy_worker");
   const [showHowTo, setShowHowTo] = useState(false);
   const [copied, setCopied] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
