@@ -95,6 +95,37 @@ export interface BackfillStatus {
   checked_at: string;
 }
 
+/**
+ * Cosine-similarity match from the visual-search service. ``similarity`` is
+ * raw [-1, 1] for L2-normalized embeddings; UI renders this as 0..100% in a
+ * pill so investigators don't have to think about cosine distance.
+ */
+export interface VisualSearchHit {
+  incident_id: string;
+  incident_name: string;
+  video_id: string;
+  original_filename: string;
+  frame_number: number;
+  seconds: number;
+  similarity: number;
+  /** "frame" = whole-frame embedding match; "detection" = bounded box match. */
+  kind: "frame" | "detection";
+  class_name?: string | null;
+  detection_id?: number | null;
+  bbox_x?: number | null;
+  bbox_y?: number | null;
+  bbox_w?: number | null;
+  bbox_h?: number | null;
+}
+
+export interface VisualSearchResults {
+  threshold: number;
+  total_embeddings_scanned: number;
+  elapsed_ms: number;
+  encoder: string;
+  hits: VisualSearchHit[];
+}
+
 export type JobStatus = "pending" | "processing" | "ready" | "failed";
 
 export type JobKind =

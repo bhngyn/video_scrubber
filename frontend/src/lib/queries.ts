@@ -41,6 +41,7 @@ import type {
   TestVideoEntry,
   VideoRead,
   VisionStatus,
+  VisualSearchResults,
 } from "./types";
 
 const k = {
@@ -877,5 +878,57 @@ export function useBackfillStatus() {
     queryFn: () => api.get<BackfillStatus>("/api/backfill-status"),
     refetchInterval: 5_000,
     staleTime: 2_000,
+  });
+}
+
+/**
+ * One-shot embedding-based crop search. Server-side ffmpeg extracts the
+ * frame, optionally crops to ``bbox``, embeds, runs cosine NN over the
+ * library, returns the ranked hits.
+ *
+ * Mutation rather than query because it's user-triggered (a deliberate
+ * "search" gesture), expensive on the backend, and never auto-refetched.
+ */
+export function useVisualSearchFromFrameRegion() {
+  return useMutation({
+    mutationFn: (input: {
+      video_id: string;
+      frame: number;
+      bbox?: { x: number; y: number; w: number; h: number };
+      threshold?: number;
+      top_k?: number;
+      exclude_source_video?: boolean;
+    }) =>
+      api.post<VisualSearchResults>(
+        "/api/visual-search/from-frame-region",
+        input,
+      ),
+  });
+}
+
+/** Image-upload search — same shape, same panel. */
+export function useVisualSearchFromImage() {
+  return useMutation({
+    mutationFn: async (input: {
+      file: File;
+      threshold?: number;
+      top_k?: number;
+      classes?: string;
+    }) => {
+      const fd = new FormData();
+      fd.append("image", input.file);
+      if (input.threshold != null) fd.append("threshold", String(input.threshold));
+      if (input.top_k != null) fd.append("top_k", String(input.top_k));
+      if (input.classes) fd.append("classes", input.classes);
+      const res = await fetch("/api/visual-search/from-image", {
+        method: "POST",
+        body: fd,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Visual search failed (${res.status}): ${text}`);
+      }
+      return (await res.json()) as VisualSearchResults;
+    },
   });
 }
