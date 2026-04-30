@@ -12,7 +12,7 @@ import { Check, Layers, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Field, TextInput } from "@/components/Field";
-import { SpriteThumbnail } from "@/components/SpriteThumbnail";
+import { ScrubbableThumbnail } from "@/components/ScrubbableThumbnail";
 import {
   useCreateSyncGroup,
   useDeleteSyncGroup,
@@ -188,13 +188,14 @@ function NewSyncGroupModal({
                     className="sr-only"
                   />
                   <div className="relative shrink-0">
-                    <SpriteThumbnail
+                    <ScrubbableThumbnail
                       incidentId={incidentId}
                       videoId={v.id}
                       fps={v.fps ?? 30}
-                      frame={Math.floor((v.frame_count ?? 30) / 2)}
+                      defaultFrame={Math.floor((v.frame_count ?? 30) / 2)}
+                      frameCount={v.frame_count ?? Math.round((v.duration_seconds ?? 1) * (v.fps ?? 30))}
                       width={120}
-                      className={cn(
+                      thumbClassName={cn(
                         "ring-1 transition-shadow",
                         isPicked
                           ? "ring-2 ring-accent shadow-[0_0_0_1px_var(--color-accent)]"
@@ -204,7 +205,7 @@ function NewSyncGroupModal({
                     {isPicked && (
                       <span
                         aria-hidden
-                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-accent text-page flex items-center justify-center shadow"
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-accent text-page flex items-center justify-center shadow z-10"
                       >
                         <Check size={12} strokeWidth={3} />
                       </span>
