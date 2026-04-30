@@ -15,3 +15,17 @@ class DuplicateGroup(BaseModel):
 class IncidentDuplicates(BaseModel):
     incident_id: str
     groups: list[DuplicateGroup]
+
+
+class DuplicateOfInfo(BaseModel):
+    """Resolved metadata for a video that another video flags as a duplicate.
+
+    Returned by ``GET /api/videos/{id}/duplicate-of`` so the UI can render
+    a chip like "Duplicate of <filename> in <incident>" without making the
+    main ``VideoRead`` shape any wider.
+    """
+
+    video_id: str
+    incident_id: str
+    incident_name: str
+    original_filename: str

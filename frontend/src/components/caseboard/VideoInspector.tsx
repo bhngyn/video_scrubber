@@ -11,6 +11,7 @@ import { Copy, Eye, Loader2, RotateCcw, Trash2, X } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 
 import { Button } from "../Button";
+import { DuplicateChip } from "../DuplicateChip";
 import { SpriteThumbnail } from "../SpriteThumbnail";
 import { useCaseBoardSelection } from "@/store/caseBoardSelection";
 import {
@@ -70,6 +71,12 @@ export function VideoInspector({ incidentId, videoId }: VideoInspectorProps) {
           </div>
           <div className="mt-1 text-prose-lg text-ink-primary truncate">
             {video.original_filename}
+          </div>
+          <div className="mt-1">
+            <DuplicateChip
+              duplicateOfVideoId={video.duplicate_of_video_id}
+              currentIncidentId={incidentId}
+            />
           </div>
         </div>
         <button

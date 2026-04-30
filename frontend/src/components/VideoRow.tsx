@@ -6,6 +6,7 @@ import { IngestStrip, IngestSummary } from "@/components/IngestStrip";
 import { MarkerSummary } from "@/components/MarkerSummary";
 import { MatchSummary } from "@/components/MatchSummary";
 import { Button } from "@/components/Button";
+import { DuplicateChip } from "@/components/DuplicateChip";
 import { Modal } from "@/components/Modal";
 import { useDeleteVideo, useVideoJobs } from "@/lib/queries";
 import { truncate } from "@/lib/format";
@@ -50,6 +51,10 @@ export function VideoRow({ video, incidentId }: VideoRowProps) {
             >
               {truncate(video.original_filename, 80)}
             </span>
+            <DuplicateChip
+              duplicateOfVideoId={video.duplicate_of_video_id}
+              currentIncidentId={incidentId}
+            />
             {failed ? (
               <span className="text-xs text-status-failed">{failed.kind} failed</span>
             ) : probeReady ? (

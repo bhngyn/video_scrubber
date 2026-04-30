@@ -140,7 +140,20 @@ class Video(Base):
     )
     original_path: Mapped[str] = mapped_column(Text, nullable=False)
     original_filename: Mapped[str] = mapped_column(Text, nullable=False)
-    original_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    original_hash: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True
+    )
+    # When this video's original_hash matches an earlier-registered video's,
+    # this points at the earliest such video (regardless of incident). Set by
+    # the hash ingest job after computing SHA-256. Investigators get a chip in
+    # the UI; ingestion is not refused — the same content may legitimately be
+    # re-encoded or re-collected and tracked separately.
+    duplicate_of_video_id: Mapped[Optional[str]] = mapped_column(
+        String(36),
+        ForeignKey("videos.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
 
     # Probed metadata. fps is the canonical CFR-forced rate (matches proxy).
     fps: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
