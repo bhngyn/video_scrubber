@@ -48,6 +48,7 @@ import type {
   VideoRead,
   VisionStatus,
   VisualSearchResults,
+  WorkersStatus,
 } from "./types";
 
 const k = {
@@ -866,6 +867,21 @@ export function useVisionStatus() {
   return useQuery({
     queryKey: ["vision", "status"] as const,
     queryFn: () => api.get<VisionStatus>("/api/vision/status"),
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * Aggregate liveness check across all workers the app depends on.
+ * Drives the persistent warning banner that tells the user *which* worker
+ * is missing and *how* to start it. Polls every 15s so a fresh launch is
+ * picked up quickly without burning bandwidth.
+ */
+export function useWorkersStatus() {
+  return useQuery({
+    queryKey: ["workers", "status"] as const,
+    queryFn: () => api.get<WorkersStatus>("/api/workers/status"),
     refetchInterval: 15_000,
     staleTime: 5_000,
   });

@@ -75,6 +75,29 @@ export interface VisionStatus {
   seconds_since_seen: number | null;
 }
 
+/** One row in the workers-status response — covers docker worker, host
+ * vision worker, and (when opted in) host proxy worker. The banner reads
+ * these to show actionable warnings when a required worker is missing. */
+export interface WorkerStatus {
+  kind: string; // "docker_worker" | "host_vision_worker" | "host_proxy_worker"
+  name: string;
+  active: boolean;
+  evidence: string;
+  missing_help: string;
+  required_for: string[];
+  host: string | null;
+  device: string | null;
+  encoder: string | null;
+  last_seen_at: string | null;
+  seconds_since_seen: number | null;
+  optional: boolean;
+}
+
+export interface WorkersStatus {
+  workers: WorkerStatus[];
+  any_required_inactive: boolean;
+}
+
 /**
  * Per-job-kind backfill progress for the persistent banner.
  * ``eligible`` is gated on the kind's prerequisite (vision needs proxy=ready),

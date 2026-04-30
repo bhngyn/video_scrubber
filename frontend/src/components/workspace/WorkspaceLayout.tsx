@@ -39,6 +39,7 @@ import { Button } from "@/components/Button";
 import { ThresholdChip } from "@/components/caseboard/ThresholdChip";
 import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { Modal } from "@/components/Modal";
+import { WorkersBanner } from "@/components/WorkersBanner";
 import { useAutosave } from "@/hooks/useAutosave";
 import {
   useAssemblies,
@@ -225,6 +226,10 @@ export default function WorkspaceLayout() {
         </div>
       }
     >
+      {/* Persistent worker-status warning. Quiet when everything's healthy;
+          opens an actionable "how to start it" panel when a required worker
+          is missing. Mounted at workspace level so it survives mode switches. */}
+      <WorkersBanner />
       {/* Workspace header: name + meta + count bar */}
       <div className="px-4 pt-3 pb-1.5 border-b border-border bg-page">
         <div className="flex items-baseline gap-3">
