@@ -580,6 +580,25 @@ export interface SceneMatchGroup {
   pairs: SceneMatchPair[];
 }
 
+/** One ranked hit from cross-incident phash reverse search.
+ *  Mirrors backend/app/schemas/phash_search.py::PhashSearchHit. */
+export interface PhashSearchHit {
+  incident_id: string;
+  incident_name: string;
+  video_id: string;
+  original_filename: string;
+  frame_number: number;
+  seconds: number;
+  distance: number;
+}
+
+export interface PhashSearchResults {
+  threshold: number;
+  total_hashes_scanned: number;
+  elapsed_ms: number;
+  hits: PhashSearchHit[];
+}
+
 export interface IncidentSceneMatches {
   incident_id: string;
   threshold: number;
