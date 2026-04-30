@@ -45,7 +45,37 @@ class Settings(BaseSettings):
     # files but proxies live in derived/ and are disposable.
     proxy_x264_preset: str = Field("veryfast", alias="PROXY_X264_PRESET")
 
-    @field_validator("worker_max_concurrency", "proxy_max_concurrency", mode="before")
+    # ------------------------------------------------------------------ vision
+    # Dedicated worker pool for the new ``vision`` ingest job (object detection
+    # + per-frame & per-box embedding). Default 0 because the host MPS worker
+    # owns it on Apple Silicon — the in-container CPU path is the fallback for
+    # non-Apple-Silicon users (set to 1 there).
+    vision_max_concurrency: int | None = Field(None, alias="VISION_MAX_CONCURRENCY")
+    # Pytorch device for vision inference. ``mps`` on Apple Silicon hosts;
+    # ``cpu`` in the container fallback. ``cuda`` accepted for completeness.
+    vision_device: str = Field("mps", alias="VISION_DEVICE")
+    # Embedding encoder choice. ViT-S/14 is fast; ViT-B/14 is ~3-5% better at
+    # 4× the FLOPs. Switch requires re-ingest because embeddings aren't
+    # comparable across encoders.
+    vision_encoder: str = Field("dinov2_vits14", alias="VISION_ENCODER")
+    # YOLO weights. yolov8n is ~6MB and fast on MPS; m/x trade speed for
+    # marginal recall. Heavier than n is rarely worth it for forensic re-ID
+    # where the encoder does the discriminative work, not the detector.
+    vision_detector: str = Field("yolov8n", alias="VISION_DETECTOR")
+    # Input resolution for the encoder. DINOv2 trains at 224 but supports
+    # arbitrary sizes via positional-embedding interp; 518 is a common
+    # fine-tune size and gives consistent quality wins on retrieval tasks.
+    vision_input_size: int = Field(518, alias="VISION_INPUT_SIZE")
+    # Per-detection minimum confidence. Below this we drop the box rather
+    # than spend an embedding pass on a noisy candidate.
+    vision_det_confidence: float = Field(0.4, alias="VISION_DET_CONFIDENCE")
+
+    @field_validator(
+        "worker_max_concurrency",
+        "proxy_max_concurrency",
+        "vision_max_concurrency",
+        mode="before",
+    )
     @classmethod
     def _empty_to_none(cls, v):
         if v == "" or v is None:
@@ -98,6 +128,14 @@ class Settings(BaseSettings):
         if self.proxy_max_concurrency is not None:
             return max(0, self.proxy_max_concurrency)
         return 1
+
+    def resolved_vision_concurrency(self) -> int:
+        """Vision pool size. Default 0 — the host MPS worker is primary.
+        Set to 1 in environments without a host worker (Linux / Intel Mac)
+        so the in-container CPU fallback runs."""
+        if self.vision_max_concurrency is not None:
+            return max(0, self.vision_max_concurrency)
+        return 0
 
 
 @lru_cache(maxsize=1)

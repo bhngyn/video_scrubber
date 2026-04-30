@@ -1,7 +1,8 @@
 # Video Explorer — convenience targets
 
 .PHONY: up down build logs ps shell-backend shell-worker migrate test diag clean \
-        proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide
+        proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide \
+        vision-worker install-vision-worker uninstall-vision-worker
 
 up:
 	docker compose up -d --build
@@ -80,6 +81,24 @@ install-proxy-launchd:
 
 uninstall-proxy-launchd:
 	@./scripts/uninstall_proxy_launchd.sh
+
+# Host-side vision worker (Apple Silicon MPS via torch.backends.mps).
+# Pair with VISION_MAX_CONCURRENCY=0 in .env (the default) so the
+# in-container vision pool stays empty. The setup script creates a
+# user-level venv at ~/.video-explorer/vision-venv with torch +
+# ultralytics + Pillow + numpy and pre-downloads the DINOv2 / YOLOv8
+# weights. Foreground runs reuse the same venv.
+vision-worker:
+	@command -v ffmpeg >/dev/null || { echo "ffmpeg not on PATH. Run: brew install ffmpeg" >&2; exit 1; }
+	@test -x "$$HOME/.video-explorer/vision-venv/bin/python" || { echo "Vision venv missing. Run: make install-vision-worker" >&2; exit 1; }
+	@chmod +x ./scripts/vision_worker_host.py
+	"$$HOME/.video-explorer/vision-venv/bin/python" ./scripts/vision_worker_host.py
+
+install-vision-worker:
+	@./scripts/install_vision_worker.sh
+
+uninstall-vision-worker:
+	@./scripts/uninstall_vision_worker.sh
 
 # Render the end-user PDF guide (docs/user-guide.pdf).
 # Uses WeasyPrint via pipx; auto-installs on first run.

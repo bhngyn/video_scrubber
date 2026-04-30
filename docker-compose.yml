@@ -62,6 +62,15 @@ services:
       - WORKER_MAX_CONCURRENCY=${WORKER_MAX_CONCURRENCY:-}
       - PROXY_MAX_CONCURRENCY=${PROXY_MAX_CONCURRENCY:-}
       - PROXY_X264_PRESET=${PROXY_X264_PRESET:-veryfast}
+      # Vision pool defaults to 0 in-container — the host MPS worker
+      # owns vision on Apple Silicon. Set to 1 (or higher) only on a
+      # host without the launchd worker.
+      - VISION_MAX_CONCURRENCY=${VISION_MAX_CONCURRENCY:-}
+      - VISION_DEVICE=${VISION_DEVICE:-cpu}
+      - VISION_ENCODER=${VISION_ENCODER:-dinov2_vits14}
+      - VISION_DETECTOR=${VISION_DETECTOR:-yolov8n}
+      - VISION_INPUT_SIZE=${VISION_INPUT_SIZE:-518}
+      - VISION_DET_CONFIDENCE=${VISION_DET_CONFIDENCE:-0.4}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - CONTAINER_ROLE=worker
     volumes:

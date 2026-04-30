@@ -87,6 +87,26 @@ def phashes_path(incident_id: str, video_id: str) -> Path:
     return derived_dir(incident_id, video_id) / "phashes.json"
 
 
+def detections_path(incident_id: str, video_id: str) -> Path:
+    """JSON sidecar mirror of the ``video_detections`` rows for a video.
+
+    Useful for human inspection (`jq`) and as a recovery surface when the
+    DB is rebuilt — the worker re-ingests rather than reconstructing from
+    JSON, so this is purely diagnostic.
+    """
+    return derived_dir(incident_id, video_id) / "detections.json"
+
+
+def embeddings_path(incident_id: str, video_id: str) -> Path:
+    """Raw little-endian float32 dump of frame embeddings.
+
+    Same contract as ``detections_path``: parallels DB rows, written by
+    the vision job for inspection / rebuild safety, never read back by
+    the running app.
+    """
+    return derived_dir(incident_id, video_id) / "embeddings.bin"
+
+
 def public_url_for(path: Path) -> str | None:
     """Return the nginx-public URL for a path under data_root, or None.
 
