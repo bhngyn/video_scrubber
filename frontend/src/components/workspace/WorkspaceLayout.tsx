@@ -212,8 +212,13 @@ export default function WorkspaceLayout() {
     if (target) navigate(`/incidents/${id}/sync-groups/${target}`);
   };
   const goCompose = () => {
-    const target =
-      lastAssemblyId ?? assemblies[0]?.id ?? null;
+    // `lastAssemblyId` can dangle if the assembly was deleted from the rail
+    // or another tab. Validate against the live list before following it.
+    const remembered =
+      lastAssemblyId && assemblies.some((a) => a.id === lastAssemblyId)
+        ? lastAssemblyId
+        : null;
+    const target = remembered ?? assemblies[0]?.id ?? null;
     if (target) navigate(`/incidents/${id}/assemblies/${target}`);
     else navigate(`/incidents/${id}/compose`);
   };
