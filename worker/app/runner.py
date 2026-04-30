@@ -1,11 +1,19 @@
 """Worker job-claim loop.
 
-Two pools run side-by-side: an *analysis* pool (default ``min(cpu//2, 3)``)
-handles every job kind except ``proxy``, and a dedicated *proxy* pool
-(default 1) handles only ``proxy`` jobs. The split exists so that the proxy
-job — which gates playback — never sits behind a slow waveform/motion job for
-its CPU slot. Each loop claims a single ``pending`` job in an atomic
-UPDATE…RETURNING, filtered by the pool's kind whitelist.
+Three pools run side-by-side:
+
+* the *analysis* pool (default ``min(cpu//2, 3)``) handles waveform / thumb
+  / motion / hash / probe / phash;
+* a dedicated *proxy* pool (default 1) handles only ``proxy`` jobs so they
+  never sit behind a slow analysis job for a CPU slot;
+* a dedicated *vision* pool (default 0 in-container) handles only
+  ``vision`` jobs. Default 0 because the host MPS worker
+  (``scripts/vision_worker_host.py``) is the supported path on Apple
+  Silicon. Set ``VISION_MAX_CONCURRENCY=1`` for the in-container CPU
+  fallback (Linux / Intel Mac).
+
+Each loop claims a single ``pending`` job in an atomic UPDATE…RETURNING,
+filtered by the pool's kind whitelist.
 """
 from __future__ import annotations
 
@@ -33,6 +41,7 @@ from .jobs import phash_job  # noqa: F401
 from .jobs import probe_job  # noqa: F401
 from .jobs import proxy_job  # noqa: F401
 from .jobs import thumbs_job  # noqa: F401
+from .jobs import vision_job  # noqa: F401
 from .jobs import waveform_job  # noqa: F401
 
 
@@ -71,6 +80,7 @@ _CLAIM_KIND_PRIORITY_SQL = """
           WHEN 'thumbs_5f'      THEN 7
           WHEN 'motion'         THEN 8
           WHEN 'phash'          THEN 9
+          WHEN 'vision'         THEN 10
           ELSE 99
         END
 """
@@ -107,7 +117,30 @@ _CLAIM_ANALYSIS_SQL = text(
         SELECT pj.id
           FROM processing_jobs pj
           JOIN videos v ON v.id = pj.video_id
-         WHERE pj.status = 'pending' AND pj.kind != 'proxy'
+         WHERE pj.status = 'pending'
+           AND pj.kind NOT IN ('proxy', 'vision')
+         ORDER BY v.created_at ASC,
+                  {_CLAIM_KIND_PRIORITY_SQL} ASC,
+                  pj.id ASC
+         LIMIT 1
+     )
+    RETURNING id
+    """
+)
+
+
+_CLAIM_VISION_SQL = text(
+    f"""
+    UPDATE processing_jobs
+       SET status = 'processing',
+           worker_id = :worker_id,
+           claimed_at = :now,
+           started_at = :now
+     WHERE id = (
+        SELECT pj.id
+          FROM processing_jobs pj
+          JOIN videos v ON v.id = pj.video_id
+         WHERE pj.status = 'pending' AND pj.kind = 'vision'
          ORDER BY v.created_at ASC,
                   {_CLAIM_KIND_PRIORITY_SQL} ASC,
                   pj.id ASC
@@ -249,6 +282,11 @@ async def _on_job_completed(session: AsyncSession, job: ProcessingJob, video: Vi
         await _enqueue_post_probe(session, video)
     elif job.kind == JobKind.thumbs_1s:
         await _maybe_enqueue_phash(session, video)
+    elif job.kind == JobKind.proxy:
+        # Vision needs the proxy on disk (frame-extract via ffmpeg) but
+        # doesn't depend on phash — enqueue here so it can run in parallel
+        # with the analysis pipeline rather than waiting until the very end.
+        await _maybe_enqueue_vision(session, video)
 
 
 _POST_PROBE_KINDS: tuple[JobKind, ...] = (
@@ -260,6 +298,39 @@ _POST_PROBE_KINDS: tuple[JobKind, ...] = (
     JobKind.thumbs_5f,
     JobKind.motion,
 )
+
+
+async def _maybe_enqueue_vision(session: AsyncSession, video: Video) -> None:
+    """Enqueue the ``vision`` job once ``proxy`` is ready.
+
+    Vision needs frame-extracts from the proxy (one ffmpeg-per-sample), so
+    proxy=ready is a hard prerequisite. Same atomic INSERT…WHERE NOT EXISTS
+    pattern as phash so two triggers (boot backfill + proxy completion
+    racing) can't both win and create duplicates.
+    """
+    res = await session.execute(
+        text(
+            """
+            INSERT INTO processing_jobs
+                (video_id, kind, status, progress, attempts, created_at)
+            SELECT :v, 'vision', 'pending', 0, 0, :now
+             WHERE NOT EXISTS (
+                SELECT 1 FROM processing_jobs
+                 WHERE video_id = :v AND kind = 'vision'
+             )
+               AND EXISTS (
+                SELECT 1 FROM processing_jobs
+                 WHERE video_id = :v
+                   AND kind = 'proxy'
+                   AND status = 'ready'
+               )
+            """
+        ),
+        {"v": video.id, "now": _utcnow()},
+    )
+    await session.commit()
+    if res.rowcount and res.rowcount > 0:
+        log.info("vision_enqueued", video_id=video.id)
 
 
 async def _maybe_enqueue_phash(session: AsyncSession, video: Video) -> None:
@@ -395,6 +466,42 @@ async def reconcile_stale_claims() -> int:
         return res.rowcount or 0
 
 
+async def backfill_vision_jobs() -> int:
+    """Enqueue ``vision`` for any video past ``proxy=ready`` that's missing one.
+
+    Same self-heal pattern as ``backfill_phash_jobs``: idempotent via
+    ``WHERE NOT EXISTS``, no-op once every eligible video has a vision row,
+    safe to run on every boot. Used to onboard pre-existing libraries
+    automatically once the host vision worker is enabled.
+    """
+    sf = session_factory()
+    async with sf() as session:
+        res = await session.execute(
+            text(
+                """
+                INSERT INTO processing_jobs
+                    (video_id, kind, status, progress, attempts, created_at)
+                SELECT v.id, 'vision', 'pending', 0, 0, :now
+                  FROM videos v
+                 WHERE EXISTS (
+                        SELECT 1 FROM processing_jobs
+                         WHERE video_id = v.id
+                           AND kind = 'proxy'
+                           AND status = 'ready'
+                       )
+                   AND NOT EXISTS (
+                        SELECT 1 FROM processing_jobs
+                         WHERE video_id = v.id
+                           AND kind = 'vision'
+                       )
+                """
+            ),
+            {"now": _utcnow()},
+        )
+        await session.commit()
+        return res.rowcount or 0
+
+
 async def backfill_phash_jobs() -> int:
     """Enqueue ``phash`` for any video past ``thumbs_1s=ready`` that's missing one.
 
@@ -520,17 +627,26 @@ async def run_workers(stop: asyncio.Event) -> None:
     settings = get_settings()
     analysis_n = settings.resolved_concurrency()
     proxy_n = settings.resolved_proxy_concurrency()
+    vision_n = settings.resolved_vision_concurrency()
     reset = await reconcile_stale_claims()
     if reset:
         log.info("reconciled_stale_jobs", count=reset)
     backfilled = await backfill_phash_jobs()
     if backfilled:
         log.info("phash_backfilled", count=backfilled)
+    vision_backfilled = await backfill_vision_jobs()
+    if vision_backfilled:
+        log.info("vision_backfilled", count=vision_backfilled)
     _warn_if_proxy_root_missing()
     _migrate_existing_proxies()
-    log.info("worker_loops_starting", analysis=analysis_n, proxy=proxy_n)
-    if analysis_n == 0 and proxy_n == 0:
-        log.warning("both_pools_disabled")
+    log.info(
+        "worker_loops_starting",
+        analysis=analysis_n,
+        proxy=proxy_n,
+        vision=vision_n,
+    )
+    if analysis_n == 0 and proxy_n == 0 and vision_n == 0:
+        log.warning("all_pools_disabled")
     tasks: list[asyncio.Task] = []
     if analysis_n > 0:
         analysis_sem = asyncio.Semaphore(analysis_n)
@@ -546,6 +662,14 @@ async def run_workers(stop: asyncio.Event) -> None:
             tasks.append(
                 asyncio.create_task(
                     worker_loop(f"proxy-{i}", proxy_sem, _CLAIM_PROXY_SQL, stop)
+                )
+            )
+    if vision_n > 0:
+        vision_sem = asyncio.Semaphore(vision_n)
+        for i in range(vision_n):
+            tasks.append(
+                asyncio.create_task(
+                    worker_loop(f"vision-{i}", vision_sem, _CLAIM_VISION_SQL, stop)
                 )
             )
     try:

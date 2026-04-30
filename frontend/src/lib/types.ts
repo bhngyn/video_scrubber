@@ -70,7 +70,8 @@ export type JobKind =
   | "thumbs_1s"
   | "thumbs_5f"
   | "motion"
-  | "phash";
+  | "phash"
+  | "vision";
 
 export interface JobRead {
   id: number;
@@ -147,6 +148,7 @@ export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
   "thumbs_5f",
   "motion",
   "phash",
+  "vision",
 ];
 
 export const JOB_KIND_LABELS: Record<JobKind, string> = {
@@ -160,6 +162,7 @@ export const JOB_KIND_LABELS: Record<JobKind, string> = {
   thumbs_5f: "Thumbs 5f",
   motion: "Motion",
   phash: "Scene hash",
+  vision: "Vision",
 };
 
 // ---------------------------------------------------------------------------

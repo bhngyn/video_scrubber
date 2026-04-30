@@ -16,6 +16,7 @@ from sqlalchemy import (
     Float,
     ForeignKey,
     Integer,
+    LargeBinary,
     String,
     Text,
 )
@@ -75,6 +76,10 @@ class JobKind(str, enum.Enum):
     thumbs_5f = "thumbs_5f"
     motion = "motion"
     phash = "phash"
+    # Object detection + per-frame & per-box visual embedding. Runs on the
+    # host vision worker (Apple Silicon MPS) by default; in-container fallback
+    # is opt-in via VISION_MAX_CONCURRENCY.
+    vision = "vision"
 
 
 JOB_KINDS_IN_ORDER: tuple[JobKind, ...] = (
@@ -88,6 +93,7 @@ JOB_KINDS_IN_ORDER: tuple[JobKind, ...] = (
     JobKind.thumbs_5f,
     JobKind.motion,
     JobKind.phash,
+    JobKind.vision,
 )
 
 
@@ -268,6 +274,94 @@ class VideoPhash(Base):
     phash: Mapped[int] = mapped_column(Integer, nullable=False)
 
     video: Mapped[Video] = relationship(back_populates="phashes")
+
+
+class VideoFrameEmbedding(Base):
+    """One full-frame embedding per sampled frame, written by the vision job.
+
+    The embedding is the encoder's output (DINOv2 ViT-S/14 → 384 floats by
+    default; ViT-B/14 → 768 floats). Stored as a LargeBinary blob of
+    little-endian float32 so the same bytes are portable across processes
+    and architectures (host MPS worker writes, container backend reads).
+
+    Sample positions reuse the phash sampler's selection (motion-driven +
+    floor-every-10s, capped at 600 per video) so the two indices line up
+    frame-for-frame and a hit in one is meaningful next to the other.
+    """
+
+    __tablename__ = "video_frame_embeddings"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    frame_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    # Encoder model identifier (e.g. "dinov2_vits14") — embeddings are NOT
+    # comparable across encoders, so any cross-encoder query must filter by
+    # this column. Indexed to keep the per-encoder fan-out cheap.
+    encoder: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    embedding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class VideoDetection(Base):
+    """One detected object per sampled frame, with its own embedding.
+
+    The detector (YOLOv8n by default) emits 0..N bounding boxes per frame;
+    we keep boxes above a configurable confidence (default 0.4) and embed
+    each crop separately. The crop embedding lives next to the full-frame
+    embedding so re-identification queries can compare to either or both.
+
+    Bbox is stored normalized 0..1 to source dimensions so it survives
+    proxy resizing.
+    """
+
+    __tablename__ = "video_detections"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    video_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("videos.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    frame_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    seconds: Mapped[float] = mapped_column(Float, nullable=False)
+    class_name: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False)
+    # Normalized bbox: 0..1 in image coordinates. (x, y) is the top-left,
+    # (w, h) is the size — bottom-right is (x+w, y+h).
+    bbox_x: Mapped[float] = mapped_column(Float, nullable=False)
+    bbox_y: Mapped[float] = mapped_column(Float, nullable=False)
+    bbox_w: Mapped[float] = mapped_column(Float, nullable=False)
+    bbox_h: Mapped[float] = mapped_column(Float, nullable=False)
+    encoder: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    embedding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class WorkerHeartbeat(Base):
+    """Per-worker heartbeat row, updated every ~30s by long-running workers.
+
+    The Settings page reads the row keyed by ``worker_kind="vision"`` to
+    show the user whether the host vision worker is currently active and
+    on which device. ``last_seen_at`` lets the UI distinguish "running" from
+    "started but went away" — older than ~60s = inactive.
+
+    Use ``UPSERT`` semantics from the writer: one row per (worker_kind, host).
+    """
+
+    __tablename__ = "worker_heartbeats"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    worker_kind: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    host: Mapped[str] = mapped_column(String(128), nullable=False)
+    pid: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    last_seen_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False, index=True
+    )
+    # Free-form JSON-as-text so we can stash model name, device, version
+    # without bumping the schema each time.
+    info: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
 
 
 class MarkerCategory(Base):
