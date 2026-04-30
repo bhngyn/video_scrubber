@@ -126,6 +126,103 @@ export interface VisualSearchResults {
   hits: VisualSearchHit[];
 }
 
+// ---------------------------------------------------------------------------
+// Identities (People & Things)
+// ---------------------------------------------------------------------------
+
+export interface IdentityRead {
+  id: string;
+  incident_id: string;
+  label: string;
+  kind: string;
+  notes: string;
+  color: string;
+  locked: boolean;
+  created_at: string;
+  updated_at: string;
+  member_count: number;
+  representative_detection_id: number | null;
+}
+
+export interface IdentityMemberRead {
+  id: number;
+  identity_id: string;
+  detection_id: number;
+  source: string;
+  confidence: number;
+  created_at: string;
+}
+
+export interface IdentityWithMembers {
+  identity: IdentityRead;
+  members: IdentityMemberRead[];
+  exclusions: number[];
+}
+
+export interface ClusterMember {
+  detection_id: number;
+  video_id: string;
+  frame_number: number;
+  seconds: number;
+  class_name: string;
+  confidence: number;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_w: number;
+  bbox_h: number;
+  similarity_to_centroid: number;
+}
+
+export interface AutoCluster {
+  representative_detection_id: number;
+  class_name: string;
+  members: ClusterMember[];
+  hard_case: boolean;
+}
+
+export interface AutoClusters {
+  incident_id: string;
+  threshold: number;
+  encoder: string;
+  total_detections: number;
+  clusters: AutoCluster[];
+  singletons: ClusterMember[];
+}
+
+export interface DetectionAtFrame {
+  detection_id: number;
+  frame_number: number;
+  seconds: number;
+  class_name: string;
+  confidence: number;
+  bbox_x: number;
+  bbox_y: number;
+  bbox_w: number;
+  bbox_h: number;
+  identity_id: string | null;
+  identity_label: string | null;
+  identity_color: string | null;
+}
+
+export interface DetectionsAtFrame {
+  video_id: string;
+  frame_number: number;
+  detections: DetectionAtFrame[];
+}
+
+export interface DetectionSummaryEntry {
+  class_name: string;
+  count: number;
+  video_count: number;
+}
+
+export interface DetectionSummary {
+  incident_id: string;
+  encoder: string | null;
+  total_detections: number;
+  by_class: DetectionSummaryEntry[];
+}
+
 export type JobStatus = "pending" | "processing" | "ready" | "failed";
 
 export type JobKind =

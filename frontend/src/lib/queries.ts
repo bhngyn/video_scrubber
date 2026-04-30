@@ -17,8 +17,13 @@ import type {
   AssemblySegmentRead,
   AssemblySegmentUpdate,
   AssemblyUpdate,
+  AutoClusters,
   BackfillStatus,
+  DetectionSummary,
+  DetectionsAtFrame,
   DuplicateOfInfo,
+  IdentityRead,
+  IdentityWithMembers,
   IncidentCreate,
   IncidentDuplicates,
   IncidentRead,
@@ -903,6 +908,194 @@ export function useVisualSearchFromFrameRegion() {
         "/api/visual-search/from-frame-region",
         input,
       ),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Identities (People & Things tab)
+// ---------------------------------------------------------------------------
+
+const kIdent = {
+  identities: (incidentId: string) =>
+    ["incident", incidentId, "identities"] as const,
+  identity: (id: string) => ["identity", id] as const,
+  autoClusters: (incidentId: string, threshold: number, classes: string | null) =>
+    ["incident", incidentId, "auto-clusters", threshold, classes ?? ""] as const,
+  detectionSummary: (incidentId: string) =>
+    ["incident", incidentId, "detection-summary"] as const,
+  detectionsAtFrame: (videoId: string, frame: number) =>
+    ["video", videoId, "detections", frame] as const,
+};
+
+export function useIdentities(incidentId: string) {
+  return useQuery({
+    queryKey: kIdent.identities(incidentId),
+    queryFn: () =>
+      api.get<IdentityRead[]>(`/api/incidents/${incidentId}/identities`),
+    enabled: Boolean(incidentId),
+    staleTime: 30_000,
+  });
+}
+
+export function useIdentity(identityId: string | null | undefined) {
+  return useQuery({
+    queryKey: kIdent.identity(identityId ?? ""),
+    queryFn: () =>
+      api.get<IdentityWithMembers>(`/api/identities/${identityId}`),
+    enabled: Boolean(identityId),
+  });
+}
+
+export function useCreateIdentity(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: {
+      label: string;
+      kind?: string;
+      color?: string;
+      notes?: string;
+    }) =>
+      api.post<IdentityRead>(
+        `/api/incidents/${incidentId}/identities`,
+        payload,
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: kIdent.identities(incidentId) });
+    },
+  });
+}
+
+export function useUpdateIdentity(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      id,
+      ...payload
+    }: {
+      id: string;
+      label?: string;
+      kind?: string;
+      color?: string;
+      notes?: string;
+      locked?: boolean;
+    }) => api.patch<IdentityRead>(`/api/identities/${id}`, payload),
+    onSuccess: (_data, { id }) => {
+      qc.invalidateQueries({ queryKey: kIdent.identities(incidentId) });
+      qc.invalidateQueries({ queryKey: kIdent.identity(id) });
+    },
+  });
+}
+
+export function useDeleteIdentity(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del(`/api/identities/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: kIdent.identities(incidentId) });
+    },
+  });
+}
+
+export function useAssignIdentityMembers(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      identityId,
+      detectionIds,
+      source = "manual",
+    }: {
+      identityId: string;
+      detectionIds: number[];
+      source?: "manual" | "auto";
+    }) =>
+      api.post<{ added: number; moved: number; skipped: number }>(
+        `/api/identities/${identityId}/members`,
+        { detection_ids: detectionIds, source },
+      ),
+    onSuccess: (_data, { identityId }) => {
+      qc.invalidateQueries({ queryKey: kIdent.identities(incidentId) });
+      qc.invalidateQueries({ queryKey: kIdent.identity(identityId) });
+      // Auto-clusters change when membership changes (hide_assigned default).
+      qc.invalidateQueries({
+        queryKey: ["incident", incidentId, "auto-clusters"],
+      });
+    },
+  });
+}
+
+export function useExcludeFromIdentity(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      identityId,
+      detectionIds,
+    }: {
+      identityId: string;
+      detectionIds: number[];
+    }) =>
+      api.post<{ added: number; skipped: number }>(
+        `/api/identities/${identityId}/exclusions`,
+        { detection_ids: detectionIds },
+      ),
+    onSuccess: (_data, { identityId }) => {
+      qc.invalidateQueries({ queryKey: kIdent.identity(identityId) });
+      qc.invalidateQueries({
+        queryKey: ["incident", incidentId, "auto-clusters"],
+      });
+    },
+  });
+}
+
+export function useAutoClusters(
+  incidentId: string,
+  threshold: number,
+  options?: { classes?: string | null; hideAssigned?: boolean },
+) {
+  return useQuery({
+    queryKey: kIdent.autoClusters(
+      incidentId,
+      threshold,
+      options?.classes ?? null,
+    ),
+    queryFn: () => {
+      const params = new URLSearchParams();
+      params.set("threshold", String(threshold));
+      if (options?.classes) params.set("classes", options.classes);
+      if (options?.hideAssigned === false) params.set("hide_assigned", "false");
+      return api.get<AutoClusters>(
+        `/api/incidents/${incidentId}/auto-clusters?${params.toString()}`,
+      );
+    },
+    enabled: Boolean(incidentId),
+    staleTime: 10_000,
+  });
+}
+
+export function useDetectionSummary(incidentId: string) {
+  return useQuery({
+    queryKey: kIdent.detectionSummary(incidentId),
+    queryFn: () =>
+      api.get<DetectionSummary>(
+        `/api/incidents/${incidentId}/detection-summary`,
+      ),
+    enabled: Boolean(incidentId),
+    staleTime: 30_000,
+  });
+}
+
+export function useDetectionsAtFrame(
+  videoId: string,
+  frame: number,
+  radius = 15,
+) {
+  return useQuery({
+    queryKey: kIdent.detectionsAtFrame(videoId, frame),
+    queryFn: () =>
+      api.get<DetectionsAtFrame>(
+        `/api/videos/${videoId}/detections?frame=${frame}&radius=${radius}`,
+      ),
+    enabled: Boolean(videoId) && frame >= 0,
+    staleTime: 5_000,
   });
 }
 
