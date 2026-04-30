@@ -4,9 +4,12 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_DISABLE_PIP_VERSION_CHECK=1
 
-# System deps. Backend doesn't run ffmpeg but needs sqlite3 for diag.
+# System deps. ffmpeg is needed by visual-search endpoints to extract a
+# single frame from the proxy before handing the JPEG to the host vision
+# worker for embedding (the heavy torch path stays on the host worker;
+# only frame extraction lives in the backend). sqlite3 is for diag.
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends sqlite3 curl \
+    && apt-get install -y --no-install-recommends ffmpeg sqlite3 curl \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

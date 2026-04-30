@@ -80,11 +80,20 @@ async def get_seconds_per_percent(
         .order_by(ProcessingJob.finished_at.desc())
         .limit(SAMPLE_LIMIT)
     )
-    durations = [
-        (fin - start).total_seconds()
-        for start, fin in res.all()
-        if start is not None and fin is not None and fin >= start
-    ]
+    # SQLite returns DATETIME columns as naive datetimes by default; some
+    # rows in legacy databases were written as tz-aware. Normalize both
+    # ends to naive UTC before subtracting so we can't trip the
+    # offset-naive vs offset-aware comparison TypeError.
+    def _naive_utc(dt):
+        if dt is None:
+            return None
+        return dt.replace(tzinfo=None) if dt.tzinfo is not None else dt
+
+    durations = []
+    for start, fin in res.all():
+        s, f = _naive_utc(start), _naive_utc(fin)
+        if s is not None and f is not None and f >= s:
+            durations.append((f - s).total_seconds())
     if not durations:
         _cache[key] = _CacheEntry(None, 0, now + CACHE_TTL_S)
         return None, 0
