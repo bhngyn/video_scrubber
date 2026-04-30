@@ -51,6 +51,15 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    title: "Search",
+    shortcuts: [
+      {
+        keys: ["Shift", "F"],
+        label: "Find this frame across all incidents (phash + embedding)",
+      },
+    ],
+  },
+  {
     title: "Sync timeline",
     shortcuts: [
       { keys: ["click", "click"], label: "Click a marker on each lane to snap" },

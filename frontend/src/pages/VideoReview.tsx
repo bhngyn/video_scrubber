@@ -12,6 +12,7 @@ import { MatchSourceBanner } from "@/components/MatchSourceBanner";
 import { SceneMatchStrip } from "@/components/SceneMatchStrip";
 import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { ShortcutHelp } from "@/components/ShortcutHelp";
+import { UnifiedSearchPanel } from "@/components/UnifiedSearchPanel";
 import { useCaseBoardSelection } from "@/store/caseBoardSelection";
 import { computeMoments } from "@/lib/moments";
 import { useIncidentSceneMatches } from "@/lib/queries";
@@ -83,6 +84,8 @@ export default function VideoReview() {
   }, [spikeResult]);
 
   const [helpOpen, setHelpOpen] = useState(false);
+  /** Frame at which the user invoked Shift+F to open the unified search panel. */
+  const [searchFrame, setSearchFrame] = useState<number | null>(null);
   const [playerError, setPlayerError] = useState<MediaError | null>(null);
   const timelineWrapRef = useRef<HTMLDivElement>(null);
 
@@ -303,6 +306,15 @@ export default function VideoReview() {
         case "?": {
           e.preventDefault();
           setHelpOpen((v) => !v);
+          return;
+        }
+        case "F": {
+          // Capital F (Shift+F) = "find this frame everywhere".
+          // Lowercase f is reserved for the eventual region-search opener.
+          if (!e.shiftKey) return;
+          e.preventDefault();
+          const ph = usePlayhead.getState();
+          setSearchFrame(ph.frame);
           return;
         }
         default:
@@ -544,6 +556,15 @@ export default function VideoReview() {
 
       <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
       <ReviewMultiAngleHost incidentId={incident.id} />
+      {searchFrame != null && (
+        <div className="fixed top-12 right-0 bottom-0 w-[420px] z-30 border-l border-border bg-page shadow-2xl">
+          <UnifiedSearchPanel
+            videoId={video.id}
+            frame={searchFrame}
+            onClose={() => setSearchFrame(null)}
+          />
+        </div>
+      )}
     </AppShell>
   );
 }
