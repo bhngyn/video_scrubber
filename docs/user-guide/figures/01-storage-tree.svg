@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" font-family="ui-monospace, SF Mono, Menlo, monospace" font-size="13">
+  <defs>
+    <style>
+      .node { fill: #1a1a1a; stroke: #2e2e2e; stroke-width: 1; }
+      .original { fill: #1f1208; stroke: #f59e0b; stroke-width: 1.4; }
+      .label { fill: #e6e6e6; }
+      .muted { fill: #8a8a8a; }
+      .accent { fill: #f59e0b; }
+      .line { stroke: #444; stroke-width: 1; fill: none; }
+      .pad-callout { fill: #f59e0b; font-size: 11px; }
+    </style>
+  </defs>
+  <rect width="720" height="360" fill="#0a0a0a"/>
+
+  <!-- Tree -->
+  <g transform="translate(28, 30)">
+    <text class="label" x="0" y="0">data/</text>
+    <text class="label" x="20" y="22">├── incidents.db</text>
+    <text class="muted" x="220" y="22">// SQLite, WAL mode</text>
+    <text class="label" x="20" y="44">└── incidents/</text>
+    <text class="label" x="40" y="66">└── &lt;incident_id&gt;/</text>
+    <text class="label" x="60" y="88">├── originals/</text>
+    <text class="accent" x="200" y="88">← evidence — never written</text>
+    <text class="label" x="80" y="110">└── MED_021.mp4</text>
+    <text class="label" x="60" y="142">└── derived/</text>
+    <text class="label" x="80" y="164">└── &lt;video_id&gt;/</text>
+    <text class="label" x="100" y="186">├── proxy.mp4</text>
+    <text class="muted" x="240" y="186">// 720p H.264 all-intra</text>
+    <text class="label" x="100" y="208">├── waveform_{10ms,100ms,1s}.bin</text>
+    <text class="label" x="100" y="230">├── thumbs_{1s,5f}.{jpg,json}</text>
+    <text class="label" x="100" y="252">└── motion.json</text>
+    <text class="muted" x="100" y="274">// regenerable from the original</text>
+  </g>
+
+  <!-- Hard rule callout -->
+  <g transform="translate(440, 30)">
+    <rect class="original" x="0" y="0" width="252" height="170" rx="6"/>
+    <text class="accent" x="14" y="22" font-weight="700">Hard rule</text>
+    <text class="label" x="14" y="46">Originals are evidence.</text>
+    <text class="label" x="14" y="64">Sasha never writes to,</text>
+    <text class="label" x="14" y="82">re-encodes, renames, or</text>
+    <text class="label" x="14" y="100">moves them.</text>
+    <text class="muted" x="14" y="128">All processing reads from</text>
+    <text class="muted" x="14" y="146">originals/ and writes only</text>
+    <text class="muted" x="14" y="164">into derived/&lt;video_id&gt;/.</text>
+  </g>
+</svg>

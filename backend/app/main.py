@@ -9,7 +9,9 @@ from sasha_common.config import get_settings
 from sasha_common.db.session import get_engine
 from sasha_common.log import configure_logging, get_logger
 
+from app.api.assemblies import router as assemblies_router
 from app.api.diag import router as diag_router
+from app.api.duplicates import router as duplicates_router
 from app.api.export import router as export_router
 from app.api.health import router as health_router
 from app.api.host_proxy import router as host_proxy_router
@@ -17,6 +19,7 @@ from app.api.incidents import router as incidents_router
 from app.api.jobs_stream import router as jobs_stream_router
 from app.api.marker_categories import router as marker_categories_router
 from app.api.markers import router as markers_router
+from app.api.scene_matches import router as scene_matches_router
 from app.api.sync_groups import router as sync_groups_router
 from app.api.videos import router as videos_router
 from app.middleware.request_id import RequestIdMiddleware
@@ -69,6 +72,9 @@ def create_app() -> FastAPI:
     app.include_router(markers_router, prefix="/api")
     app.include_router(marker_categories_router, prefix="/api")
     app.include_router(sync_groups_router, prefix="/api")
+    app.include_router(assemblies_router, prefix="/api")
+    app.include_router(scene_matches_router, prefix="/api")
+    app.include_router(duplicates_router, prefix="/api")
     app.include_router(export_router, prefix="/api")
     return app
 

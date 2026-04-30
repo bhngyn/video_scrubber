@@ -21,6 +21,8 @@ from sqlalchemy.orm import selectinload
 
 from sasha_common.config import get_settings
 from sasha_common.db.models import (
+    Assembly,
+    AssemblySegment,
     Incident,
     Marker,
     SyncGroup,
@@ -76,6 +78,14 @@ async def _build_payload(session: AsyncSession, incident_id: str) -> bytes:
         for m in g.members:
             members_in_group.add(m.video_id)
 
+    # Load assemblies.
+    asm_res = await session.execute(
+        select(Assembly)
+        .where(Assembly.incident_id == incident_id)
+        .options(selectinload(Assembly.segments))
+    )
+    assemblies = list(asm_res.scalars().all())
+
     sequences: list[XmlSequence] = []
     seq_counter = 0
 
@@ -91,11 +101,49 @@ async def _build_payload(session: AsyncSession, incident_id: str) -> bytes:
         seq_counter += 1
         sequences.append(_group_sequence(g, videos_by_id, seq_counter))
 
+    # 3) One sequence per assembly — multi-track, multiple clips per track.
+    for a in assemblies:
+        seq_counter += 1
+        sequences.append(build_assembly_sequence(a, videos_by_id, seq_counter))
+
     tree = build_incident_xml(
         incident_name=incident.name or incident.case_number or incident.id,
         sequences=sequences,
     )
     return serialize(tree)
+
+
+async def _build_assembly_payload(session: AsyncSession, assembly_id: str) -> tuple[bytes, str]:
+    """XML containing only this assembly. Returns (bytes, suggested_filename)."""
+    res = await session.execute(
+        select(Assembly).where(Assembly.id == assembly_id).options(selectinload(Assembly.segments))
+    )
+    asm = res.scalar_one_or_none()
+    if asm is None:
+        raise HTTPException(status_code=404, detail="Assembly not found")
+    incident = await session.get(Incident, asm.incident_id)
+    if incident is None:
+        raise HTTPException(status_code=404, detail="Incident missing")
+
+    # Load all videos referenced by the assembly's segments + their markers.
+    video_ids = {s.video_id for s in asm.segments}
+    if video_ids:
+        videos_res = await session.execute(
+            select(Video).where(Video.id.in_(video_ids)).options(selectinload(Video.markers))
+        )
+        videos = list(videos_res.scalars().all())
+    else:
+        videos = []
+    videos_by_id = {v.id: v for v in videos}
+
+    seq = build_assembly_sequence(asm, videos_by_id, 1)
+    tree = build_incident_xml(
+        incident_name=asm.name or f"Assembly {asm.id[:8]}",
+        sequences=[seq],
+    )
+    body = serialize(tree)
+    safe_name = "".join(c if c.isalnum() or c in "-_" else "_" for c in (asm.name or asm.id)) or asm.id
+    return body, f"sasha-assembly-{safe_name}.xml"
 
 
 def _container_to_host_path(container_path: Path) -> Path:
@@ -199,6 +247,93 @@ def _marker(m: Marker) -> XmlMarker:
     )
 
 
+def _markers_inside(video: Video, in_frame: int, out_frame: int) -> list[XmlMarker]:
+    """Markers whose start frame falls inside [in_frame, out_frame); their
+    frames are returned **rebased to the source coordinate system** (Premiere
+    expects clipitem-internal frames to use source coordinates), so we keep
+    them as-is — Premiere handles offset-to-track-position via <start>."""
+    out: list[XmlMarker] = []
+    for m in video.markers:
+        if m.start_frame < in_frame or m.start_frame >= out_frame:
+            continue
+        out.append(_marker(m))
+    return out
+
+
+def build_assembly_sequence(
+    assembly: Assembly,
+    videos_by_id: dict[str, Video],
+    seq_idx: int,
+) -> XmlSequence:
+    """Emit a multi-track sequence with one clipitem per AssemblySegment.
+
+    The sequence rate is the assembly's stored frame_rate / ntsc. Each clip's
+    own rate matches its source video (Premiere will conform on import). Per
+    CLAUDE.md hard rule, <pathurl> points at the **original** path (rewritten
+    through HOST_DATA_ROOT for the host filesystem)."""
+    rate = fps_to_rate(assembly.frame_rate, ntsc_hint=assembly.ntsc)
+
+    # Group segments by track, sort by sequence position within each track.
+    tracks_map: dict[int, list[AssemblySegment]] = {}
+    for seg in assembly.segments:
+        tracks_map.setdefault(seg.track_index, []).append(seg)
+    for segs in tracks_map.values():
+        segs.sort(key=lambda s: s.sequence_start_frame)
+
+    # Pick canvas dims from the first segment's source (or 1280x720 fallback).
+    width = 1280
+    height = 720
+    if assembly.segments:
+        first_video = videos_by_id.get(assembly.segments[0].video_id)
+        if first_video:
+            width = first_video.width or width
+            height = first_video.height or height
+
+    max_extent = 0
+    tracks: list[list[XmlClip]] = []
+    for track_idx in sorted(tracks_map.keys()):
+        track_clips: list[XmlClip] = []
+        for i, seg in enumerate(tracks_map[track_idx]):
+            video = videos_by_id.get(seg.video_id)
+            if video is None:
+                continue
+            duration = seg.source_out_frame - seg.source_in_frame
+            video_fps = video.fps or assembly.frame_rate
+            video_rate = fps_to_rate(video_fps)
+            video_frame_count = video.frame_count or duration
+            clip = XmlClip(
+                clipitem_id=f"clip-asm-{seq_idx}-{track_idx}-{i}",
+                file_id=f"file-asm-{seq_idx}-{track_idx}-{i}",
+                name=seg.label or video.original_filename,
+                original_path=_container_to_host_path(Path(video.original_path)),
+                duration_frames=video_frame_count,
+                in_frame=seg.source_in_frame,
+                out_frame=seg.source_out_frame,
+                track_start_frame=seg.sequence_start_frame,
+                rate=video_rate,
+                width=video.width,
+                height=video.height,
+                has_audio=bool(video.audio_codec),
+                markers=_markers_inside(video, seg.source_in_frame, seg.source_out_frame),
+            )
+            track_clips.append(clip)
+            end = seg.sequence_start_frame + duration
+            if end > max_extent:
+                max_extent = end
+        if track_clips:
+            tracks.append(track_clips)
+
+    return XmlSequence(
+        sequence_id=f"seq-{seq_idx}",
+        name=assembly.name or f"Assembly {assembly.id[:8]}",
+        duration_frames=max_extent or 1,
+        rate=rate,
+        width=width,
+        height=height,
+        video_tracks=tracks,
+    )
+
+
 @router.get("/incidents/{incident_id}/export.xml")
 async def export_incident_xml(
     incident_id: str, session: AsyncSession = Depends(async_session)
@@ -209,6 +344,21 @@ async def export_incident_xml(
     safe_case = "".join(c if c.isalnum() or c in "-_" else "_" for c in case) or incident_id
     filename = f"sasha-{safe_case}.xml"
     log.info("export_xml", incident_id=incident_id, bytes=len(body))
+    return Response(
+        content=body,
+        media_type="application/xml",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+        },
+    )
+
+
+@router.get("/assemblies/{assembly_id}/export.xml")
+async def export_assembly_xml(
+    assembly_id: str, session: AsyncSession = Depends(async_session)
+) -> Response:
+    body, filename = await _build_assembly_payload(session, assembly_id)
+    log.info("export_assembly_xml", assembly_id=assembly_id, bytes=len(body))
     return Response(
         content=body,
         media_type="application/xml",

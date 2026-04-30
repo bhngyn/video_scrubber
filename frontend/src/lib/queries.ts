@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useMemo } from "react";
 import {
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
   type QueryClient,
@@ -9,8 +10,17 @@ import {
 
 import { api } from "./api";
 import type {
+  AssemblyCreate,
+  AssemblyRead,
+  AssemblySegmentCreate,
+  AssemblySegmentFromMarker,
+  AssemblySegmentRead,
+  AssemblySegmentUpdate,
+  AssemblyUpdate,
   IncidentCreate,
+  IncidentDuplicates,
   IncidentRead,
+  IncidentSceneMatches,
   IncidentSummary,
   IncidentUpdate,
   JobRead,
@@ -40,6 +50,14 @@ const k = {
   markerCategories: ["marker-categories"] as const,
   syncGroups: (incidentId: string) => ["incident", incidentId, "sync-groups"] as const,
   syncGroup: (id: string) => ["sync-group", id] as const,
+  assemblies: (incidentId: string) => ["incident", incidentId, "assemblies"] as const,
+  assembly: (id: string) => ["assembly", id] as const,
+  sceneMatches: (incidentId: string, threshold: number) =>
+    ["incident", incidentId, "scene-matches", threshold] as const,
+  duplicates: (incidentId: string) =>
+    ["incident", incidentId, "duplicates"] as const,
+  incidentMarkers: (incidentId: string) =>
+    ["incident", incidentId, "all-markers"] as const,
   proxyStorage: ["diag", "storage"] as const,
 };
 
@@ -176,6 +194,34 @@ export function useVideoJobs(videoId: string, opts?: { pollMs?: number }) {
   });
 }
 
+/**
+ * Reactive map of `videoId → jobs[]` for every video in the list. Each video
+ * gets its own React Query subscription, so SSE pushes (via
+ * `useIncidentJobsLive`) trigger renders of any consumer that reads from
+ * this map. The Case Board's MasterTimeline uses it to compute lane
+ * readiness without polling.
+ */
+export function useJobsByVideo(videoIds: string[]): Map<string, JobRead[]> {
+  const queries = useQueries({
+    queries: videoIds.map((id) => ({
+      queryKey: k.jobs(id),
+      queryFn: () => api.get<JobRead[]>(`/api/videos/${id}/jobs`),
+      enabled: Boolean(id),
+      // Long stale time — SSE keeps the cache fresh; the queries here are
+      // just for the subscription side effect.
+      staleTime: 30_000,
+    })),
+  });
+  return useMemo(() => {
+    const map = new Map<string, JobRead[]>();
+    queries.forEach((q, i) => {
+      if (q.data) map.set(videoIds[i], q.data);
+    });
+    return map;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queries.map((q) => q.dataUpdatedAt).join(",")]);
+}
+
 // ---------------------------------------------------------------------------
 // Sync groups
 // ---------------------------------------------------------------------------
@@ -229,6 +275,108 @@ export function useUpdateSyncMember(groupId: string) {
 }
 
 // ---------------------------------------------------------------------------
+// Assemblies
+// ---------------------------------------------------------------------------
+
+export function useAssemblies(incidentId: string) {
+  return useQuery({
+    queryKey: k.assemblies(incidentId),
+    queryFn: () => api.get<AssemblyRead[]>(`/api/incidents/${incidentId}/assemblies`),
+    enabled: Boolean(incidentId),
+  });
+}
+
+export function useAssembly(id: string) {
+  return useQuery({
+    queryKey: k.assembly(id),
+    queryFn: () => api.get<AssemblyRead>(`/api/assemblies/${id}`),
+    enabled: Boolean(id),
+  });
+}
+
+export function useCreateAssembly(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AssemblyCreate) =>
+      api.post<AssemblyRead>(`/api/incidents/${incidentId}/assemblies`, payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assemblies(incidentId) });
+    },
+  });
+}
+
+export function useUpdateAssembly(id: string, incidentId?: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (patch: AssemblyUpdate) =>
+      api.patch<AssemblyRead>(`/api/assemblies/${id}`, patch),
+    onSuccess: (data) => {
+      qc.setQueryData(k.assembly(id), data);
+      if (incidentId) qc.invalidateQueries({ queryKey: k.assemblies(incidentId) });
+    },
+  });
+}
+
+export function useDeleteAssembly(incidentId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/assemblies/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assemblies(incidentId) });
+    },
+  });
+}
+
+export function useAddAssemblySegment(assemblyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AssemblySegmentCreate) =>
+      api.post<AssemblySegmentRead>(
+        `/api/assemblies/${assemblyId}/segments`,
+        payload
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assembly(assemblyId) });
+    },
+  });
+}
+
+export function useAddAssemblySegmentFromMarker(assemblyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (payload: AssemblySegmentFromMarker) =>
+      api.post<AssemblySegmentRead>(
+        `/api/assemblies/${assemblyId}/segments/from-marker`,
+        payload
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assembly(assemblyId) });
+    },
+  });
+}
+
+export function useUpdateAssemblySegment(assemblyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, patch }: { id: string; patch: AssemblySegmentUpdate }) =>
+      api.patch<AssemblySegmentRead>(`/api/assembly-segments/${id}`, patch),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assembly(assemblyId) });
+    },
+  });
+}
+
+export function useDeleteAssemblySegment(assemblyId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (id: string) => api.del<void>(`/api/assembly-segments/${id}`),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.assembly(assemblyId) });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Markers
 // ---------------------------------------------------------------------------
 
@@ -241,6 +389,20 @@ export function useMarkers(videoId: string) {
   });
 }
 
+/** Invalidate every incident's `all-markers` aggregate cache. Marker
+ *  mutations don't carry the incident id, so we predicate-match instead.
+ *  Cheap: typically one or zero entries match in a session. Without this,
+ *  the All-Markers tab and command palette show stale data for ~30 s after
+ *  any marker edit. */
+function invalidateIncidentMarkerAggregates(qc: QueryClient): void {
+  qc.invalidateQueries({
+    predicate: (q) => {
+      const k = q.queryKey;
+      return Array.isArray(k) && k[0] === "incident" && k[2] === "all-markers";
+    },
+  });
+}
+
 export function useCreateMarker(videoId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -250,6 +412,7 @@ export function useCreateMarker(videoId: string) {
       qc.setQueryData<MarkerRead[]>(k.markers(videoId), (prev) =>
         prev ? [...prev, created] : [created]
       );
+      invalidateIncidentMarkerAggregates(qc);
     },
   });
 }
@@ -263,6 +426,7 @@ export function useUpdateMarker(videoId: string) {
       qc.setQueryData<MarkerRead[]>(k.markers(videoId), (prev) =>
         prev ? prev.map((m) => (m.id === updated.id ? updated : m)) : [updated]
       );
+      invalidateIncidentMarkerAggregates(qc);
     },
   });
 }
@@ -275,6 +439,7 @@ export function useDeleteMarker(videoId: string) {
       qc.setQueryData<MarkerRead[]>(k.markers(videoId), (prev) =>
         prev ? prev.filter((m) => m.id !== id) : prev
       );
+      invalidateIncidentMarkerAggregates(qc);
     },
   });
 }
@@ -383,17 +548,89 @@ export function useIncidentJobsLive(
     if (!enabled || typeof window === "undefined") return;
     const url = `/api/incidents/${incidentId}/jobs/stream`;
     const es = new EventSource(url);
+    // Track which videos we've seen so we can detect newly-arrived ones
+    // (incident gained a video → invalidate aggregates) and disappearing ones
+    // (incident lost a video → drop the per-video jobs cache so consumers
+    // don't display ghost ingest progress for a deleted video). Per
+    // CLAUDE.md, the backend stream emits ``[]`` for videos that disappear.
+    const seenVideoIds = new Set<string>();
 
     const onSnapshot = (ev: MessageEvent) => {
       try {
         const data = JSON.parse((ev as MessageEvent).data) as {
           videos: Record<string, JobRead[]>;
         };
-        for (const [videoId, jobs] of Object.entries(data.videos ?? {})) {
+        const snapshot = data.videos ?? {};
+
+        // The backend stream emits *deltas* — only videos whose digest
+        // changed since the last tick — and uses an explicit empty-list
+        // payload to signal deletion. Absence from a tick means
+        // "unchanged", NOT "deleted"; treating it as deletion wipes the
+        // peer videos' jobs cache every time any one video's status
+        // flips, which is what made the strip appear frozen during ingest.
+        let phashFlippedReady = false;
+        let videoSetChanged = false;
+
+        // Detect phash ready transitions before mutating caches so a
+        // peer's overwritten cache can't change the prev-state lookup.
+        for (const [videoId, jobs] of Object.entries(snapshot)) {
+          const prev = (qc as QueryClient).getQueryData<JobRead[]>([
+            "video",
+            videoId,
+            "jobs",
+          ]);
+          const prevPhash = prev?.find((j) => j.kind === "phash");
+          const nextPhash = jobs.find((j) => j.kind === "phash");
+          if (nextPhash?.status === "ready" && prevPhash?.status !== "ready") {
+            phashFlippedReady = true;
+          }
+        }
+
+        for (const [videoId, jobs] of Object.entries(snapshot)) {
+          if (jobs.length === 0) {
+            // Backend's explicit "this video is gone" signal.
+            if (seenVideoIds.has(videoId)) {
+              (qc as QueryClient).removeQueries({
+                queryKey: ["video", videoId, "jobs"],
+              });
+              (qc as QueryClient).removeQueries({
+                queryKey: ["video", videoId, "markers"],
+              });
+              seenVideoIds.delete(videoId);
+              videoSetChanged = true;
+            }
+            continue;
+          }
+          if (!seenVideoIds.has(videoId)) videoSetChanged = true;
           (qc as QueryClient).setQueryData<JobRead[]>(
             ["video", videoId, "jobs"],
-            jobs
+            jobs,
           );
+          seenVideoIds.add(videoId);
+        }
+
+        if (videoSetChanged) {
+          (qc as QueryClient).invalidateQueries({
+            queryKey: ["incident", incidentId, "videos"],
+          });
+          (qc as QueryClient).invalidateQueries({
+            queryKey: ["incident", incidentId, "all-markers"],
+          });
+        }
+        if (phashFlippedReady) {
+          // Threshold is part of the cache key, so invalidate by predicate
+          // matching the path prefix rather than the exact key.
+          (qc as QueryClient).invalidateQueries({
+            predicate: (q) => {
+              const k = q.queryKey;
+              return (
+                Array.isArray(k) &&
+                k[0] === "incident" &&
+                k[1] === incidentId &&
+                k[2] === "scene-matches"
+              );
+            },
+          });
         }
       } catch {
         /* swallow malformed events */
@@ -406,6 +643,98 @@ export function useIncidentJobsLive(
       es.close();
     };
   }, [incidentId, enabled, qc]);
+}
+
+// ---------------------------------------------------------------------------
+// Cross-video scene-match suggestions (perceptual-hash similarity)
+// ---------------------------------------------------------------------------
+
+/**
+ * Fetches the perceptual-hash scene-match suggestions for an incident.
+ *
+ * The query is cheap server-side (load all hashes into NumPy, brute-force
+ * Hamming distance) but its result depends on every video's ``phash`` job
+ * having completed. ``useIncidentJobsLive`` invalidates this query whenever
+ * any video's ``phash`` flips to ``ready``, so the strip refreshes within
+ * one SSE tick of the last peer landing. The 60s ``staleTime`` is just the
+ * fallback when SSE drops.
+ *
+ * The ``threshold`` param (Hamming distance, 0–64) is included in the query
+ * key so the Moments tab's slider re-fetches without invalidating prior
+ * results — switching back to a previously-viewed threshold is instant.
+ */
+export function useIncidentSceneMatches(
+  incidentId: string,
+  threshold: number = 10,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: k.sceneMatches(incidentId, threshold),
+    queryFn: () =>
+      api.get<IncidentSceneMatches>(
+        `/api/incidents/${incidentId}/scene-matches?threshold=${threshold}`
+      ),
+    enabled: (options?.enabled ?? true) && Boolean(incidentId),
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * Per-incident byte-identical duplicates (same SHA-256). Surfaces the
+ * "I uploaded the same file twice" case that pollutes scene-match results
+ * with trivially-perfect hits. Result only changes on upload/delete, so a
+ * 30s staleTime is comfortable.
+ */
+export function useIncidentDuplicates(
+  incidentId: string,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: k.duplicates(incidentId),
+    queryFn: () =>
+      api.get<IncidentDuplicates>(`/api/incidents/${incidentId}/duplicates`),
+    enabled: (options?.enabled ?? true) && Boolean(incidentId),
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * Aggregate every marker across every video in an incident into a single
+ * list, sorted by start_frame within each video. Used by the All-Markers
+ * tab on the Case Board and by the command palette's incident-wide search.
+ *
+ * Implemented client-side: reuses the per-video markers cache so opening
+ * a video review page that's already cached doesn't trigger a duplicate
+ * fetch. Each video's markers are fetched in parallel.
+ */
+export function useIncidentAllMarkers(
+  incidentId: string,
+  options?: { enabled?: boolean },
+) {
+  const qc = useQueryClient();
+  return useQuery({
+    queryKey: k.incidentMarkers(incidentId),
+    enabled: (options?.enabled ?? true) && Boolean(incidentId),
+    queryFn: async (): Promise<MarkerRead[]> => {
+      const videos = await qc.fetchQuery({
+        queryKey: k.videos(incidentId),
+        queryFn: () =>
+          api.get<VideoRead[]>(`/api/incidents/${incidentId}/videos`),
+      });
+      const lists = await Promise.all(
+        videos.map((v) =>
+          qc.fetchQuery({
+            queryKey: k.markers(v.id),
+            queryFn: () =>
+              api.get<MarkerRead[]>(`/api/videos/${v.id}/markers`),
+            staleTime: 5_000,
+          })
+        )
+      );
+      return lists.flat();
+    },
+    staleTime: 30_000,
+  });
 }
 
 // ---------------------------------------------------------------------------

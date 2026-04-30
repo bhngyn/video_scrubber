@@ -1,0 +1,142 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 1080" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <style>
+      .grp-transport { fill: #4f7ed1; }
+      .grp-markers { fill: #ef4444; }
+      .grp-nav { fill: #46a758; }
+      .grp-sync { fill: #f59e0b; }
+      .grp-asm { fill: #a86cd6; }
+      .grp-help { fill: #888; }
+      .row { fill: #cdcdcd; font-size: 13px; }
+      .key { fill: #14181f; stroke: #555; stroke-width: 1.2; }
+      .key-text { fill: #e6e6e6; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; font-weight: 600; }
+      .title { fill: #fff; font-size: 22px; font-weight: 700; }
+      .sub { fill: #888; font-size: 12px; }
+      .col-title { fill: #fff; font-size: 13px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; }
+    </style>
+  </defs>
+  <rect width="720" height="1080" fill="#0a0a0a"/>
+
+  <text class="title" x="36" y="48">Keyboard reference</text>
+  <text class="sub" x="36" y="68">All shortcuts in the video review, sync, and assembly surfaces.</text>
+
+  <!-- ROW 1: TRANSPORT (left) + MARKERS (right) -->
+  <g transform="translate(36, 110)">
+    <text class="col-title grp-transport">Transport</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g><rect class="key" x="0" y="0" width="48" height="22" rx="4"/><text class="key-text" x="24" y="15" text-anchor="middle">Space</text><text class="row" x="60" y="16">Play / pause</text></g>
+      <g transform="translate(0, 32)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">J</text><text class="row" x="34" y="16">Reverse / step back</text></g>
+      <g transform="translate(0, 64)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">K</text><text class="row" x="34" y="16">Pause</text></g>
+      <g transform="translate(0, 96)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">L</text><text class="row" x="34" y="16">Play forward (repeat = faster)</text></g>
+      <g transform="translate(0, 128)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">,</text><text class="row" x="34" y="16">Frame back</text></g>
+      <g transform="translate(0, 160)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">.</text><text class="row" x="34" y="16">Frame forward</text></g>
+      <g transform="translate(0, 192)">
+        <rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="26" y="0" width="22" height="22" rx="4"/><text class="key-text" x="37" y="15" text-anchor="middle">→</text>
+        <text class="row" x="60" y="16">Step ±1 second</text>
+      </g>
+      <g transform="translate(0, 224)">
+        <rect class="key" x="0" y="0" width="40" height="22" rx="4"/><text class="key-text" x="20" y="15" text-anchor="middle">Shift</text>
+        <rect class="key" x="44" y="0" width="22" height="22" rx="4"/><text class="key-text" x="55" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="70" y="0" width="22" height="22" rx="4"/><text class="key-text" x="81" y="15" text-anchor="middle">→</text>
+        <text class="row" x="104" y="16">Step ±10 seconds</text>
+      </g>
+    </g>
+  </g>
+
+  <g transform="translate(380, 110)">
+    <text class="col-title grp-markers">Markers</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">M</text><text class="row" x="34" y="16">Drop point at playhead</text></g>
+      <g transform="translate(0, 32)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">I</text><text class="row" x="34" y="16">Set segment in-point</text></g>
+      <g transform="translate(0, 64)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">O</text><text class="row" x="34" y="16">Set out-point (creates segment)</text></g>
+      <g transform="translate(0, 96)"><rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">Esc</text><text class="row" x="48" y="16">Cancel pending / deselect</text></g>
+      <g transform="translate(0, 128)"><rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">Del</text><text class="row" x="48" y="16">Delete selected marker</text></g>
+    </g>
+  </g>
+
+  <!-- ROW 2: NAVIGATION (left) + HELP (right) -->
+  <g transform="translate(36, 420)">
+    <text class="col-title grp-nav">Navigation</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">N</text><text class="row" x="34" y="16">Jump to next marker</text></g>
+      <g transform="translate(0, 32)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">P</text><text class="row" x="34" y="16">Jump to previous marker</text></g>
+      <g transform="translate(0, 64)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">]</text><text class="row" x="34" y="16">Next audio spike</text></g>
+      <g transform="translate(0, 96)"><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">[</text><text class="row" x="34" y="16">Previous audio spike</text></g>
+    </g>
+  </g>
+
+  <g transform="translate(380, 420)">
+    <text class="col-title grp-help">Help</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g><rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">?</text><text class="row" x="34" y="16">Show shortcut overlay</text></g>
+      <g transform="translate(0, 32)">
+        <rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">⌘</text>
+        <rect class="key" x="40" y="0" width="22" height="22" rx="4"/><text class="key-text" x="51" y="15" text-anchor="middle">K</text>
+        <text class="row" x="74" y="16">Open command palette</text>
+      </g>
+    </g>
+  </g>
+
+  <!-- ROW 3: SYNC TIMELINE (left) + ASSEMBLY EDITOR (right) -->
+  <g transform="translate(36, 620)">
+    <text class="col-title grp-sync">Sync timeline</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g><rect class="key" x="0" y="0" width="40" height="22" rx="4"/><text class="key-text" x="20" y="15" text-anchor="middle">click</text>
+        <rect class="key" x="44" y="0" width="40" height="22" rx="4"/><text class="key-text" x="64" y="15" text-anchor="middle">click</text>
+        <text class="row" x="96" y="16">Snap two markers between lanes</text></g>
+      <g transform="translate(0, 32)">
+        <rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="26" y="0" width="22" height="22" rx="4"/><text class="key-text" x="37" y="15" text-anchor="middle">→</text>
+        <text class="row" x="60" y="16">Nudge selected lane ±1 frame</text>
+      </g>
+      <g transform="translate(0, 64)">
+        <rect class="key" x="0" y="0" width="40" height="22" rx="4"/><text class="key-text" x="20" y="15" text-anchor="middle">Shift</text>
+        <rect class="key" x="44" y="0" width="22" height="22" rx="4"/><text class="key-text" x="55" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="70" y="0" width="22" height="22" rx="4"/><text class="key-text" x="81" y="15" text-anchor="middle">→</text>
+        <text class="row" x="104" y="16">Nudge ±10 frames</text>
+      </g>
+      <g transform="translate(0, 96)">
+        <rect class="key" x="0" y="0" width="32" height="22" rx="4"/><text class="key-text" x="16" y="15" text-anchor="middle">Alt</text>
+        <rect class="key" x="36" y="0" width="22" height="22" rx="4"/><text class="key-text" x="47" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="62" y="0" width="22" height="22" rx="4"/><text class="key-text" x="73" y="15" text-anchor="middle">→</text>
+        <text class="row" x="96" y="16">Nudge ±1 second</text>
+      </g>
+      <g transform="translate(0, 128)"><rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">Esc</text><text class="row" x="48" y="16">Cancel snap candidate</text></g>
+    </g>
+  </g>
+
+  <g transform="translate(380, 620)">
+    <text class="col-title grp-asm">Assembly editor</text>
+    <g transform="translate(0, 28)" font-size="13">
+      <g>
+        <rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="26" y="0" width="22" height="22" rx="4"/><text class="key-text" x="37" y="15" text-anchor="middle">→</text>
+        <text class="row" x="60" y="16">Move clip ±1 frame</text>
+      </g>
+      <g transform="translate(0, 32)">
+        <rect class="key" x="0" y="0" width="40" height="22" rx="4"/><text class="key-text" x="20" y="15" text-anchor="middle">Shift</text>
+        <rect class="key" x="44" y="0" width="22" height="22" rx="4"/><text class="key-text" x="55" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="70" y="0" width="22" height="22" rx="4"/><text class="key-text" x="81" y="15" text-anchor="middle">→</text>
+        <text class="row" x="104" y="16">±10 frames</text>
+      </g>
+      <g transform="translate(0, 64)">
+        <rect class="key" x="0" y="0" width="32" height="22" rx="4"/><text class="key-text" x="16" y="15" text-anchor="middle">Alt</text>
+        <rect class="key" x="36" y="0" width="22" height="22" rx="4"/><text class="key-text" x="47" y="15" text-anchor="middle">←</text>
+        <rect class="key" x="62" y="0" width="22" height="22" rx="4"/><text class="key-text" x="73" y="15" text-anchor="middle">→</text>
+        <text class="row" x="96" y="16">±1 second</text>
+      </g>
+      <g transform="translate(0, 96)">
+        <rect class="key" x="0" y="0" width="22" height="22" rx="4"/><text class="key-text" x="11" y="15" text-anchor="middle">↑</text>
+        <rect class="key" x="26" y="0" width="22" height="22" rx="4"/><text class="key-text" x="37" y="15" text-anchor="middle">↓</text>
+        <text class="row" x="60" y="16">Move clip up / down a track</text>
+      </g>
+      <g transform="translate(0, 128)"><rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">Del</text><text class="row" x="48" y="16">Remove selected clip</text></g>
+      <g transform="translate(0, 160)"><rect class="key" x="0" y="0" width="36" height="22" rx="4"/><text class="key-text" x="18" y="15" text-anchor="middle">Esc</text><text class="row" x="48" y="16">Deselect</text></g>
+    </g>
+  </g>
+
+  <!-- footer -->
+  <text class="sub" x="36" y="1020">All keys match the in-app overlay (press ? while in video review).</text>
+  <text class="sub" x="36" y="1040">On macOS, ⌘ = Cmd. On Windows / Linux, replace ⌘ with Ctrl.</text>
+</svg>

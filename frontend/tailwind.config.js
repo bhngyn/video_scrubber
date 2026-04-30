@@ -44,13 +44,20 @@ export default {
         mono: ["JetBrains Mono", "ui-monospace", "SFMono-Regular", "Menlo", "monospace"],
       },
       fontSize: {
-        // Compact scale.
+        // Compact scale — kept for the timeline. Outside the timeline, prefer
+        // the `prose-*` aliases below for a more relaxed rhythm.
         xs: ["11px", { lineHeight: "14px" }],
         sm: ["12px", { lineHeight: "16px" }],
         base: ["14px", { lineHeight: "20px" }],
         lg: ["16px", { lineHeight: "22px" }],
         xl: ["18px", { lineHeight: "24px" }],
         "2xl": ["22px", { lineHeight: "28px" }],
+        // Relaxed scale used in metadata pages, lists, and inspectors.
+        "prose-xs": ["12px", { lineHeight: "18px", letterSpacing: "0.04em" }],
+        "prose-sm": ["13px", { lineHeight: "20px" }],
+        "prose-base": ["14px", { lineHeight: "22px" }],
+        "prose-lg": ["18px", { lineHeight: "26px" }],
+        "prose-xl": ["22px", { lineHeight: "30px", letterSpacing: "-0.01em" }],
       },
       transitionDuration: {
         fast: "120ms",
@@ -61,5 +68,14 @@ export default {
       },
     },
   },
-  plugins: [],
+  plugins: [
+    function tabularNumerals({ addUtilities }) {
+      addUtilities({
+        ".font-tabular": {
+          fontVariantNumeric: "tabular-nums",
+          fontFeatureSettings: '"tnum", "ss01"',
+        },
+      });
+    },
+  ],
 };

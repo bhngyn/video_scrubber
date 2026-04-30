@@ -83,6 +83,10 @@ def motion_path(incident_id: str, video_id: str) -> Path:
     return derived_dir(incident_id, video_id) / "motion.json"
 
 
+def phashes_path(incident_id: str, video_id: str) -> Path:
+    return derived_dir(incident_id, video_id) / "phashes.json"
+
+
 def public_url_for(path: Path) -> str | None:
     """Return the nginx-public URL for a path under data_root, or None.
 

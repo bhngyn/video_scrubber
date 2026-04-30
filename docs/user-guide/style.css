@@ -1,0 +1,369 @@
+/* ============================================================
+   Sasha User Guide — print stylesheet for WeasyPrint.
+   Page setup, typography, callouts, figure styling.
+   Designed for US Letter (8.5×11in) with generous margins so
+   the printed PDF reads like a hand-bound manual rather than
+   a wall of text.
+   ============================================================ */
+
+/* Page sizes & generated content (page numbers, running headers) */
+@page {
+    size: Letter;
+    margin: 0.9in 0.85in 0.95in 0.85in;
+    @bottom-center {
+        content: counter(page);
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        font-size: 9pt;
+        color: #666;
+    }
+    @top-right {
+        content: string(chapter);
+        font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+        font-size: 8.5pt;
+        color: #888;
+        letter-spacing: 0.04em;
+    }
+}
+
+/* Cover and TOC pages have no header/footer chrome */
+@page toc {
+    @top-right { content: ""; }
+}
+
+/* Force chapters to start on a new page */
+.chapter {
+    page-break-before: always;
+}
+
+/* The chapter title sets the running header string. We pull from a
+   data-title attribute so the visible "Chapter N" eyebrow doesn't end up
+   concatenated into the header text. */
+.chapter[data-title] {
+    string-set: chapter attr(data-title);
+}
+
+/* Cover page — uses a named page so we can drop margins.
+   Background is on the section itself (WeasyPrint applies @page background
+   only to the page box, but bleeds inconsistently in some renderers, so we
+   make the section fill the whole page and carry the color). */
+.cover {
+    page: cover;
+    page-break-after: always;
+    background: #0a0a0a;
+    color: #fff;
+    margin: 0;
+    padding: 1.4in 1in 0.8in 1in;
+    min-height: 11in;
+    width: 8.5in;
+    box-sizing: border-box;
+}
+@page cover {
+    margin: 0;
+    @bottom-center { content: ""; }
+    @top-right { content: ""; }
+}
+.cover .mark { width: 4.4in; }
+.cover h1 {
+    font-size: 44pt;
+    font-weight: 700;
+    margin: 1.2in 0 0.1in 0;
+    letter-spacing: -0.02em;
+    color: #fff;
+}
+.cover .subtitle {
+    font-size: 14pt;
+    color: #a3a3a3;
+    margin: 0 0 1.6in 0;
+    font-weight: 400;
+}
+.cover .meta {
+    font-size: 10pt;
+    color: #888;
+    margin-top: auto;
+    border-top: 1px solid #333;
+    padding-top: 16pt;
+    width: 4in;
+}
+
+/* TOC */
+.toc { page: toc; page-break-after: always; }
+.toc h2 {
+    font-size: 22pt;
+    margin: 0 0 16pt 0;
+    color: #111;
+    border-bottom: 1px solid #ccc;
+    padding-bottom: 8pt;
+}
+.toc ol { list-style: none; padding: 0; margin: 0; }
+.toc li { padding: 6pt 0; border-bottom: 1px dotted #ddd; font-size: 11pt; }
+.toc .num {
+    color: #666;
+    font-family: ui-monospace, SF Mono, Menlo, monospace;
+    font-size: 9pt;
+    width: 2.4em;
+    display: inline-block;
+}
+.toc a { color: #111; text-decoration: none; }
+.toc a::after {
+    content: target-counter(attr(href), page);
+    float: right;
+    color: #888;
+    font-family: ui-monospace, SF Mono, Menlo, monospace;
+    font-size: 10pt;
+}
+
+/* Body typography */
+body {
+    font-family: "Charter", "Iowan Old Style", "Source Serif Pro", Georgia, serif;
+    font-size: 10.5pt;
+    line-height: 1.55;
+    color: #1a1a1a;
+    background: #fff;
+    margin: 0;
+}
+
+h1.chapter-title {
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 28pt;
+    font-weight: 700;
+    margin: 0 0 4pt 0;
+    color: #111;
+    letter-spacing: -0.01em;
+}
+h1.chapter-title .num {
+    display: block;
+    font-size: 11pt;
+    font-weight: 500;
+    color: #888;
+    letter-spacing: 0.16em;
+    text-transform: uppercase;
+    margin-bottom: 6pt;
+}
+h1.chapter-title + .lede {
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 12.5pt;
+    color: #555;
+    margin: 0 0 28pt 0;
+    line-height: 1.5;
+    font-weight: 400;
+    border-bottom: 1px solid #e0e0e0;
+    padding-bottom: 18pt;
+}
+
+h2 {
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 14pt;
+    font-weight: 700;
+    color: #111;
+    margin: 22pt 0 8pt 0;
+    page-break-after: avoid;
+}
+h3 {
+    font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+    font-size: 11pt;
+    font-weight: 700;
+    color: #222;
+    margin: 16pt 0 4pt 0;
+    page-break-after: avoid;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+}
+
+p { margin: 0 0 9pt 0; orphans: 3; widows: 3; }
+p + p { text-indent: 0; }
+
+ul, ol { margin: 0 0 12pt 0; padding-left: 18pt; }
+li { margin-bottom: 3pt; }
+li > ul, li > ol { margin-top: 3pt; margin-bottom: 4pt; }
+
+code, kbd, samp {
+    font-family: ui-monospace, SF Mono, Menlo, Consolas, monospace;
+    font-size: 9.5pt;
+}
+code {
+    background: #f3f3f1;
+    border-radius: 2pt;
+    padding: 0.5pt 3pt;
+}
+kbd {
+    background: #fafafa;
+    border: 1px solid #c7c7c7;
+    border-bottom-width: 1.5px;
+    border-radius: 3pt;
+    padding: 0.5pt 4pt;
+    font-size: 8.5pt;
+    color: #333;
+    white-space: nowrap;
+}
+
+pre {
+    background: #f6f6f4;
+    border: 1px solid #e2e2dd;
+    border-radius: 3pt;
+    padding: 8pt 10pt;
+    font-size: 9pt;
+    line-height: 1.45;
+    overflow: hidden;
+    white-space: pre-wrap;
+    margin: 8pt 0 12pt 0;
+    page-break-inside: avoid;
+}
+
+a { color: #0c5fb6; text-decoration: none; }
+
+/* Callout boxes */
+.callout {
+    border-left: 3pt solid #f59e0b;
+    background: #fef9ee;
+    padding: 8pt 12pt 4pt 12pt;
+    margin: 12pt 0;
+    border-radius: 0 3pt 3pt 0;
+    font-size: 10pt;
+    page-break-inside: avoid;
+}
+.callout.tip {
+    border-left-color: #46a758;
+    background: #f1faec;
+}
+.callout.rule {
+    border-left-color: #ef4444;
+    background: #fdf2f2;
+}
+.callout strong:first-child {
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-size: 8.5pt;
+    color: #c97a00;
+    display: block;
+    margin-bottom: 2pt;
+}
+.callout.tip strong:first-child { color: #2f7233; }
+.callout.rule strong:first-child { color: #b53939; }
+
+/* Figures */
+figure {
+    margin: 14pt 0 18pt 0;
+    page-break-inside: avoid;
+}
+figure.full img,
+figure.full svg,
+figure.full > object,
+figure.full > .figbox {
+    width: 100%;
+    height: auto;
+    display: block;
+}
+figure.bordered img,
+figure.bordered .figbox {
+    border: 1px solid #d4d4d4;
+    border-radius: 3pt;
+}
+figcaption {
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-size: 9pt;
+    color: #666;
+    margin-top: 6pt;
+    line-height: 1.45;
+}
+figcaption .fignum {
+    font-weight: 700;
+    color: #333;
+    margin-right: 6pt;
+}
+
+/* Two-up screenshot grid */
+.two-up {
+    display: flex;
+    gap: 12pt;
+    page-break-inside: avoid;
+}
+.two-up figure { flex: 1; margin: 0; }
+.two-up img { width: 100%; height: auto; }
+
+/* Tables */
+table {
+    border-collapse: collapse;
+    width: 100%;
+    margin: 8pt 0 14pt 0;
+    font-size: 10pt;
+    page-break-inside: avoid;
+}
+th, td {
+    text-align: left;
+    padding: 5pt 8pt;
+    border-bottom: 1px solid #e0e0e0;
+    vertical-align: top;
+}
+th {
+    background: #f4f4f1;
+    font-family: ui-sans-serif, system-ui, sans-serif;
+    font-weight: 700;
+    font-size: 9pt;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: #555;
+}
+tr:last-child td { border-bottom: none; }
+
+/* Color swatches inline */
+.swatch {
+    display: inline-block;
+    width: 9pt;
+    height: 9pt;
+    border-radius: 50%;
+    margin-right: 5pt;
+    vertical-align: -1pt;
+    border: 1px solid rgba(0,0,0,0.08);
+}
+
+/* dark "screen capture" backdrop frame so screenshots blend cleanly */
+.screen {
+    background: #0a0a0a;
+    padding: 6pt;
+    border-radius: 4pt;
+    border: 1px solid #1f1f1f;
+}
+.screen img { width: 100%; height: auto; display: block; border-radius: 2pt; }
+
+/* Definition lists for shortcuts and similar */
+dl.shortcuts {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 4pt 12pt;
+    margin: 6pt 0 12pt 0;
+}
+dl.shortcuts dt {
+    font-family: ui-monospace, SF Mono, Menlo, monospace;
+    font-size: 9pt;
+}
+dl.shortcuts dd { margin: 0; font-size: 10pt; }
+
+/* Hard-rules appendix */
+.rules-card {
+    border: 1px solid #ef4444;
+    background: #fdf6f6;
+    padding: 12pt 16pt;
+    margin: 8pt 0 14pt 0;
+    border-radius: 4pt;
+}
+.rules-card h3 {
+    color: #b53939;
+    margin-top: 0;
+    border-bottom: 1px solid #f4cccc;
+    padding-bottom: 4pt;
+}
+.rules-card ol { padding-left: 20pt; }
+.rules-card li { margin-bottom: 8pt; }
+
+/* Appendix marker */
+.appendix h1.chapter-title .num::before { content: ""; }
+
+/* Helpers */
+.muted { color: #777; }
+.small { font-size: 9pt; }
+.kbd-row kbd + kbd { margin-left: 2pt; }
+.center { text-align: center; }
+
+/* Hide elements only used in non-print contexts */
+.screen-only { display: none; }

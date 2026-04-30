@@ -1,7 +1,7 @@
 # Sasha — convenience targets
 
 .PHONY: up down build logs ps shell-backend shell-worker migrate test diag clean \
-        proxy-worker install-proxy-launchd uninstall-proxy-launchd
+        proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide
 
 up:
 	docker compose up -d --build
@@ -80,6 +80,11 @@ install-proxy-launchd:
 
 uninstall-proxy-launchd:
 	@./scripts/uninstall_proxy_launchd.sh
+
+# Render the end-user PDF guide (docs/user-guide.pdf).
+# Uses WeasyPrint via pipx; auto-installs on first run.
+user-guide:
+	@bash docs/user-guide/build.sh
 
 # Reset local data — destructive!
 clean:

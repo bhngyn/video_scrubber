@@ -7,8 +7,14 @@ import { Player } from "@/player/Player";
 import { Timeline } from "@/timeline/Timeline";
 import { MarkersPanel } from "@/components/MarkersPanel";
 import { MarkerEditPanel } from "@/components/MarkerEditPanel";
-import { PendingInBanner } from "@/components/PendingInBanner";
+import { MarkerToolbar } from "@/components/MarkerToolbar";
+import { MatchSourceBanner } from "@/components/MatchSourceBanner";
+import { SceneMatchStrip } from "@/components/SceneMatchStrip";
+import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { ShortcutHelp } from "@/components/ShortcutHelp";
+import { useCaseBoardSelection } from "@/store/caseBoardSelection";
+import { computeMoments } from "@/lib/moments";
+import { useIncidentSceneMatches } from "@/lib/queries";
 import {
   useCreateMarker,
   useDeleteMarker,
@@ -109,18 +115,32 @@ export default function VideoReview() {
     });
   }, [video?.id, video?.fps, video?.frame_count]);
 
-  // ---- Deep-link: ?seek=<frame>&marker=<id> from incident-page mini-strip ----
-  // Apply once after metadata is bound, then strip the params so a refresh
-  // doesn't re-seek.
+  // ---- Deep-link: ?seek=<frame>&marker=<id>&sourceVideo=<id>&sourceFrame=<f> ----
+  // The first three are existing patterns from MarkerSummary mini-strip; the
+  // sourceVideo/sourceFrame pair is the scene-match suggestion round-trip from
+  // MatchSummary's comparison drawer. Apply once after metadata is bound, then
+  // strip the params so a refresh doesn't re-seek. Capture the source info
+  // first so the banner can render after the params are gone from the URL.
   const [searchParams, setSearchParams] = useSearchParams();
   const deepLinkApplied = useRef(false);
+  const [matchSource, setMatchSource] = useState<{
+    videoId: string;
+    frame: number;
+  } | null>(null);
   useEffect(() => {
     if (deepLinkApplied.current) return;
     if (!video?.fps) return;
 
     const seekRaw = searchParams.get("seek");
     const markerId = searchParams.get("marker");
-    if (seekRaw == null && markerId == null) {
+    const sourceVideo = searchParams.get("sourceVideo");
+    const sourceFrameRaw = searchParams.get("sourceFrame");
+    if (
+      seekRaw == null &&
+      markerId == null &&
+      sourceVideo == null &&
+      sourceFrameRaw == null
+    ) {
       deepLinkApplied.current = true;
       return;
     }
@@ -132,10 +152,18 @@ export default function VideoReview() {
     if (markerId) {
       useMarkerSelection.getState().setSelected(markerId);
     }
+    if (sourceVideo && sourceFrameRaw != null) {
+      const sf = parseInt(sourceFrameRaw, 10);
+      if (Number.isFinite(sf) && sf >= 0) {
+        setMatchSource({ videoId: sourceVideo, frame: sf });
+      }
+    }
 
     const next = new URLSearchParams(searchParams);
     next.delete("seek");
     next.delete("marker");
+    next.delete("sourceVideo");
+    next.delete("sourceFrame");
     setSearchParams(next, { replace: true });
     deepLinkApplied.current = true;
   }, [video?.fps, searchParams, setSearchParams]);
@@ -390,6 +418,13 @@ export default function VideoReview() {
         />
 
         <div className="flex-1 flex flex-col min-w-0">
+          {matchSource && (
+            <MatchSourceBanner
+              incidentId={incident.id}
+              sourceVideoId={matchSource.videoId}
+              sourceFrame={matchSource.frame}
+            />
+          )}
           {!probeReady && (
             <div className="m-3 p-4 border border-border rounded bg-panel text-sm text-ink-secondary">
               Waiting for probe…
@@ -447,6 +482,7 @@ export default function VideoReview() {
 
           {proxyReady && (
             <>
+              <SceneMatchStrip incidentId={incident.id} videoId={video.id} />
               <div className="relative">
                 <Player
                   incidentId={incident.id}
@@ -479,7 +515,16 @@ export default function VideoReview() {
                   </div>
                 )}
               </div>
-              <PendingInBanner fps={video.fps ?? 30} />
+              <MarkerToolbar
+                fps={video.fps ?? 30}
+                categories={categories}
+                onCreate={(payload) =>
+                  createMarker.mutate(payload, {
+                    onSuccess: (m) =>
+                      useMarkerSelection.getState().setSelected(m.id),
+                  })
+                }
+              />
               <div ref={timelineWrapRef}>
                 <Timeline
                   incidentId={incident.id}
@@ -498,7 +543,29 @@ export default function VideoReview() {
       </div>
 
       <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
+      <ReviewMultiAngleHost incidentId={incident.id} />
     </AppShell>
+  );
+}
+
+/** When the user shift-clicks a thumb on the SceneMatchStrip, the
+ *  CommandPalette / SceneMatchStrip set `multiAngleMomentId` in the shared
+ *  store and route here. We mount MultiAnglePlayer at the page level so it's
+ *  available without a Case Board to wrap it. */
+function ReviewMultiAngleHost({ incidentId }: { incidentId: string }) {
+  const multiAngleMomentId = useCaseBoardSelection((s) => s.multiAngleMomentId);
+  const closeMultiAngle = useCaseBoardSelection((s) => s.closeMultiAngle);
+  const threshold = useCaseBoardSelection((s) => s.threshold);
+  const { data: scene } = useIncidentSceneMatches(incidentId, threshold);
+  const moments = scene ? computeMoments(scene) : [];
+  const moment = moments.find((m) => m.id === multiAngleMomentId) ?? null;
+  return (
+    <MultiAnglePlayer
+      open={Boolean(multiAngleMomentId)}
+      onClose={closeMultiAngle}
+      incidentId={incidentId}
+      moment={moment}
+    />
   );
 }
 

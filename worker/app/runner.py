@@ -29,6 +29,7 @@ from sasha_common.storage import job_log_path, proxy_path
 from .jobs import base as jobs_base
 from .jobs import hash_job  # noqa: F401  (registers handler)
 from .jobs import motion_job  # noqa: F401
+from .jobs import phash_job  # noqa: F401
 from .jobs import probe_job  # noqa: F401
 from .jobs import proxy_job  # noqa: F401
 from .jobs import thumbs_job  # noqa: F401
@@ -69,6 +70,7 @@ _CLAIM_KIND_PRIORITY_SQL = """
           WHEN 'waveform_10ms'  THEN 6
           WHEN 'thumbs_5f'      THEN 7
           WHEN 'motion'         THEN 8
+          WHEN 'phash'          THEN 9
           ELSE 99
         END
 """
@@ -239,11 +241,14 @@ async def _run_one(job_id: int) -> None:
 
 
 async def _on_job_completed(session: AsyncSession, job: ProcessingJob, video: Video) -> None:
-    """Post-success hook. After ``probe`` lands, the rest of the pipeline can
-    be enqueued. M3 stops at probe; the proxy / waveform / thumb / motion fan-out
-    is wired in later milestones."""
+    """Post-success hook. ``probe`` fans out to the seven derived-asset jobs;
+    ``thumbs_1s`` then enqueues ``phash``. Motion is optional input for phash
+    (floor-only sampling fallback), so it doesn't gate the enqueue — kind
+    priority handles ordering when both motion and phash are pending."""
     if job.kind == JobKind.probe:
         await _enqueue_post_probe(session, video)
+    elif job.kind == JobKind.thumbs_1s:
+        await _maybe_enqueue_phash(session, video)
 
 
 _POST_PROBE_KINDS: tuple[JobKind, ...] = (
@@ -255,6 +260,47 @@ _POST_PROBE_KINDS: tuple[JobKind, ...] = (
     JobKind.thumbs_5f,
     JobKind.motion,
 )
+
+
+async def _maybe_enqueue_phash(session: AsyncSession, video: Video) -> None:
+    """Enqueue the ``phash`` job once ``thumbs_1s`` is ready.
+
+    ``phash`` requires the thumbs_1s sprite (frame data) and *optionally*
+    consumes motion.json (scene boundaries → richer sampling). When motion
+    is absent, ``phash_job.run`` falls back to floor-only sampling. So we
+    enqueue on thumbs_1s alone; the kind-priority CASE in the claim SQL
+    ranks ``motion`` (8) before ``phash`` (9), so when both are pending for
+    the same video the worker drains motion first naturally. If motion
+    fails or stalls, phash still runs (floor-only) instead of being
+    permanently blocked.
+
+    Insert is atomic via ``INSERT ... SELECT ... WHERE NOT EXISTS`` so two
+    triggers (e.g. boot backfill + thumbs_1s completion racing) can't both
+    win and create duplicate phash rows.
+    """
+    res = await session.execute(
+        text(
+            """
+            INSERT INTO processing_jobs
+                (video_id, kind, status, progress, attempts, created_at)
+            SELECT :v, 'phash', 'pending', 0, 0, :now
+             WHERE NOT EXISTS (
+                SELECT 1 FROM processing_jobs
+                 WHERE video_id = :v AND kind = 'phash'
+             )
+               AND EXISTS (
+                SELECT 1 FROM processing_jobs
+                 WHERE video_id = :v
+                   AND kind = 'thumbs_1s'
+                   AND status = 'ready'
+               )
+            """
+        ),
+        {"v": video.id, "now": _utcnow()},
+    )
+    await session.commit()
+    if res.rowcount and res.rowcount > 0:
+        log.info("phash_enqueued", video_id=video.id)
 
 
 async def _enqueue_post_probe(session: AsyncSession, video: Video) -> None:
@@ -344,6 +390,43 @@ async def reconcile_stale_claims() -> int:
                 """
             ),
             {"our_worker_id": _worker_id()},
+        )
+        await session.commit()
+        return res.rowcount or 0
+
+
+async def backfill_phash_jobs() -> int:
+    """Enqueue ``phash`` for any video past ``thumbs_1s=ready`` that's missing one.
+
+    Self-heals two cases without operator action: (a) videos ingested before
+    the phash pipeline was wired and (b) videos whose ``motion`` job is stuck
+    in ``processing`` (the old enqueue gate required motion=ready). Idempotent
+    via ``WHERE NOT EXISTS`` — a no-op once every eligible video has a phash
+    row, so it's safe to run on every boot.
+    """
+    sf = session_factory()
+    async with sf() as session:
+        res = await session.execute(
+            text(
+                """
+                INSERT INTO processing_jobs
+                    (video_id, kind, status, progress, attempts, created_at)
+                SELECT v.id, 'phash', 'pending', 0, 0, :now
+                  FROM videos v
+                 WHERE EXISTS (
+                        SELECT 1 FROM processing_jobs
+                         WHERE video_id = v.id
+                           AND kind = 'thumbs_1s'
+                           AND status = 'ready'
+                       )
+                   AND NOT EXISTS (
+                        SELECT 1 FROM processing_jobs
+                         WHERE video_id = v.id
+                           AND kind = 'phash'
+                       )
+                """
+            ),
+            {"now": _utcnow()},
         )
         await session.commit()
         return res.rowcount or 0
@@ -440,6 +523,9 @@ async def run_workers(stop: asyncio.Event) -> None:
     reset = await reconcile_stale_claims()
     if reset:
         log.info("reconciled_stale_jobs", count=reset)
+    backfilled = await backfill_phash_jobs()
+    if backfilled:
+        log.info("phash_backfilled", count=backfilled)
     _warn_if_proxy_root_missing()
     _migrate_existing_proxies()
     log.info("worker_loops_starting", analysis=analysis_n, proxy=proxy_n)

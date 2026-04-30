@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <style>
+      .frame { fill: #14181f; stroke: #303a48; }
+      .dot-on  { fill: #46a758; }
+      .dot-off { fill: #2a2a2a; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .pip-solid  { fill: #46a758; stroke: #46a758; }
+      .pip-hollow { fill: none; stroke: #46a758; stroke-width: 1.5; }
+      .pip-faint  { fill: none; stroke: #4a4a4a; stroke-width: 1.5; }
+      .num { fill: #e6e6e6; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .conn { stroke: #46a758; stroke-width: 1.4; stroke-dasharray: 4 3; fill: none; }
+    </style>
+  </defs>
+  <rect width="720" height="320" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Scene matching by perceptual hash</text>
+  <text class="sub" x="20" y="40">Each frame becomes a 64-bit fingerprint. "Distance" is how many bits differ — fewer = more similar.</text>
+
+  <!-- Frame A -->
+  <g transform="translate(40, 70)">
+    <rect class="frame" x="0" y="0" width="200" height="120" rx="4"/>
+    <text class="sub" x="100" y="-6" text-anchor="middle">MED_021 · f1230</text>
+    <!-- 8x8 dot grid -->
+    <g transform="translate(40, 16)">
+      <!-- pattern A -->
+      <g>
+        <circle class="dot-on" cx="0" cy="0" r="4"/>   <circle class="dot-on" cx="14" cy="0" r="4"/>  <circle class="dot-off" cx="28" cy="0" r="4"/> <circle class="dot-on" cx="42" cy="0" r="4"/>  <circle class="dot-off" cx="56" cy="0" r="4"/> <circle class="dot-on" cx="70" cy="0" r="4"/> <circle class="dot-on" cx="84" cy="0" r="4"/> <circle class="dot-off" cx="98" cy="0" r="4"/>
+        <circle class="dot-off" cx="0" cy="14" r="4"/> <circle class="dot-on" cx="14" cy="14" r="4"/> <circle class="dot-on" cx="28" cy="14" r="4"/> <circle class="dot-on" cx="42" cy="14" r="4"/> <circle class="dot-off" cx="56" cy="14" r="4"/> <circle class="dot-off" cx="70" cy="14" r="4"/> <circle class="dot-on" cx="84" cy="14" r="4"/> <circle class="dot-off" cx="98" cy="14" r="4"/>
+        <circle class="dot-on" cx="0" cy="28" r="4"/> <circle class="dot-off" cx="14" cy="28" r="4"/> <circle class="dot-on" cx="28" cy="28" r="4"/> <circle class="dot-off" cx="42" cy="28" r="4"/> <circle class="dot-on" cx="56" cy="28" r="4"/> <circle class="dot-off" cx="70" cy="28" r="4"/> <circle class="dot-off" cx="84" cy="28" r="4"/> <circle class="dot-on" cx="98" cy="28" r="4"/>
+        <circle class="dot-off" cx="0" cy="42" r="4"/> <circle class="dot-on" cx="14" cy="42" r="4"/> <circle class="dot-off" cx="28" cy="42" r="4"/> <circle class="dot-on" cx="42" cy="42" r="4"/> <circle class="dot-on" cx="56" cy="42" r="4"/> <circle class="dot-on" cx="70" cy="42" r="4"/> <circle class="dot-off" cx="84" cy="42" r="4"/> <circle class="dot-on" cx="98" cy="42" r="4"/>
+        <circle class="dot-on" cx="0" cy="56" r="4"/> <circle class="dot-on" cx="14" cy="56" r="4"/> <circle class="dot-on" cx="28" cy="56" r="4"/> <circle class="dot-off" cx="42" cy="56" r="4"/> <circle class="dot-off" cx="56" cy="56" r="4"/> <circle class="dot-on" cx="70" cy="56" r="4"/> <circle class="dot-off" cx="84" cy="56" r="4"/> <circle class="dot-off" cx="98" cy="56" r="4"/>
+        <circle class="dot-off" cx="0" cy="70" r="4"/> <circle class="dot-on" cx="14" cy="70" r="4"/> <circle class="dot-on" cx="28" cy="70" r="4"/> <circle class="dot-on" cx="42" cy="70" r="4"/> <circle class="dot-on" cx="56" cy="70" r="4"/> <circle class="dot-off" cx="70" cy="70" r="4"/> <circle class="dot-on" cx="84" cy="70" r="4"/> <circle class="dot-on" cx="98" cy="70" r="4"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- Frame B -->
+  <g transform="translate(480, 70)">
+    <rect class="frame" x="0" y="0" width="200" height="120" rx="4"/>
+    <text class="sub" x="100" y="-6" text-anchor="middle">MED_012 · f3140</text>
+    <!-- pattern B (mostly identical with 3 differences highlighted) -->
+    <g transform="translate(40, 16)">
+      <g>
+        <circle class="dot-on" cx="0" cy="0" r="4"/>   <circle class="dot-on" cx="14" cy="0" r="4"/>  <circle class="dot-off" cx="28" cy="0" r="4"/> <circle class="dot-on" cx="42" cy="0" r="4"/>  <circle class="dot-off" cx="56" cy="0" r="4"/> <circle class="dot-on" cx="70" cy="0" r="4"/> <circle class="dot-on" cx="84" cy="0" r="4"/> <circle class="dot-off" cx="98" cy="0" r="4"/>
+        <circle class="dot-off" cx="0" cy="14" r="4"/> <circle class="dot-on" cx="14" cy="14" r="4"/> <circle class="dot-on" cx="28" cy="14" r="4"/> <circle class="dot-on" cx="42" cy="14" r="4"/> <circle class="dot-off" cx="56" cy="14" r="4"/> <circle class="dot-off" cx="70" cy="14" r="4"/> <circle class="dot-on" cx="84" cy="14" r="4"/> <circle class="dot-off" cx="98" cy="14" r="4"/>
+        <!-- diff at row 2 col 2 -->
+        <circle fill="#ef4444" cx="0" cy="28" r="4"/> <circle class="dot-off" cx="14" cy="28" r="4"/> <circle class="dot-on" cx="28" cy="28" r="4"/> <circle class="dot-off" cx="42" cy="28" r="4"/> <circle class="dot-on" cx="56" cy="28" r="4"/> <circle class="dot-off" cx="70" cy="28" r="4"/> <circle class="dot-off" cx="84" cy="28" r="4"/> <circle class="dot-on" cx="98" cy="28" r="4"/>
+        <circle class="dot-off" cx="0" cy="42" r="4"/> <circle class="dot-on" cx="14" cy="42" r="4"/> <circle class="dot-off" cx="28" cy="42" r="4"/> <circle class="dot-on" cx="42" cy="42" r="4"/> <circle class="dot-on" cx="56" cy="42" r="4"/> <circle class="dot-on" cx="70" cy="42" r="4"/> <circle class="dot-off" cx="84" cy="42" r="4"/> <circle class="dot-on" cx="98" cy="42" r="4"/>
+        <!-- diff -->
+        <circle class="dot-on" cx="0" cy="56" r="4"/> <circle class="dot-on" cx="14" cy="56" r="4"/> <circle class="dot-on" cx="28" cy="56" r="4"/> <circle fill="#ef4444" cx="42" cy="56" r="4"/> <circle class="dot-off" cx="56" cy="56" r="4"/> <circle class="dot-on" cx="70" cy="56" r="4"/> <circle class="dot-off" cx="84" cy="56" r="4"/> <circle class="dot-off" cx="98" cy="56" r="4"/>
+        <circle class="dot-off" cx="0" cy="70" r="4"/> <circle class="dot-on" cx="14" cy="70" r="4"/> <circle class="dot-on" cx="28" cy="70" r="4"/> <circle class="dot-on" cx="42" cy="70" r="4"/> <circle class="dot-on" cx="56" cy="70" r="4"/> <circle class="dot-off" cx="70" cy="70" r="4"/> <circle class="dot-on" cx="84" cy="70" r="4"/> <circle class="dot-on" cx="98" cy="70" r="4"/>
+      </g>
+    </g>
+  </g>
+
+  <!-- distance bridge -->
+  <g transform="translate(0, 130)">
+    <line class="conn" x1="240" y1="0" x2="480" y2="0"/>
+    <text class="sub" text-anchor="middle" x="360" y="-6" fill="#46a758">distance ≈ 2 bits → "very likely the same scene"</text>
+  </g>
+
+  <!-- Pip legend -->
+  <g transform="translate(40, 240)">
+    <text class="lbl" x="0" y="0">Confidence pip in moments list</text>
+    <g transform="translate(0, 24)">
+      <circle class="pip-solid" cx="8" cy="8" r="6"/>
+      <text class="sub" x="24" y="12">solid · distance ≤ 4</text>
+
+      <circle class="pip-hollow" cx="8" cy="38" r="6"/>
+      <text class="sub" x="24" y="42">hollow · distance ≤ 8</text>
+
+      <circle class="pip-faint" cx="8" cy="68" r="6"/>
+      <text class="sub" x="24" y="72">faint · distance &gt; 8</text>
+    </g>
+
+    <text class="sub" x="280" y="32">Sasha shows hits across every video in the incident.</text>
+    <text class="sub" x="280" y="50">Open them side-by-side as witnesses on the same moment.</text>
+    <text class="sub" x="280" y="68">Trust the solid pips; treat hollow ones as "worth a glance".</text>
+  </g>
+</svg>

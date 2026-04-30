@@ -1,0 +1,192 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <style>
+      .panel { fill: #0e1115; stroke: #2a2a2a; stroke-width: 1; }
+      .lane { fill: #14181f; stroke: #2a2a2a; }
+      .lane-l { fill: #c9c9c9; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 10px; }
+      .tick { stroke: #444; stroke-width: 1; }
+      .ruler-num { fill: #aaa; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 9px; }
+      .wave { fill: #46a758; }
+      .thumb { fill: #1f2530; stroke: #303a48; }
+      .motion { fill: #f59e0b; opacity: 0.55; }
+      .marker-pt { fill: #ef4444; }
+      .marker-seg { fill: #3b82f6; opacity: 0.55; }
+      .playhead { stroke: #fbbf24; stroke-width: 2; }
+      .callout { fill: #6a8aa8; font-size: 11px; }
+      .arrow { stroke: #6a8aa8; stroke-width: 1.2; fill: none; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+    </style>
+    <marker id="arr5" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#6a8aa8"/>
+    </marker>
+  </defs>
+  <rect width="720" height="400" fill="#0a0a0a"/>
+
+  <text class="lbl" x="20" y="22">Timeline lanes (top to bottom)</text>
+  <text class="sub" x="20" y="40">Renders via WebGL. Tier swap is automatic — finer thumbs and waveforms appear as you zoom in.</text>
+
+  <g transform="translate(120, 70)">
+    <!-- panel background -->
+    <rect class="panel" width="500" height="240" rx="4"/>
+
+    <!-- lane labels (left margin) -->
+    <text class="lane-l" x="-100" y="22">RULER</text>
+    <text class="lane-l" x="-100" y="58">FRAMES</text>
+    <text class="lane-l" x="-100" y="106">AUDIO</text>
+    <text class="lane-l" x="-100" y="160">MOTION</text>
+    <text class="lane-l" x="-100" y="200">MARKERS</text>
+
+    <!-- ruler -->
+    <rect class="lane" x="0" y="0" width="500" height="32"/>
+    <g>
+      <line class="tick" x1="0" y1="14" x2="0" y2="32"/>
+      <line class="tick" x1="100" y1="14" x2="100" y2="32"/>
+      <line class="tick" x1="200" y1="14" x2="200" y2="32"/>
+      <line class="tick" x1="300" y1="14" x2="300" y2="32"/>
+      <line class="tick" x1="400" y1="14" x2="400" y2="32"/>
+      <line class="tick" x1="499" y1="14" x2="499" y2="32"/>
+      <text class="ruler-num" x="0" y="12">00:00:00</text>
+      <text class="ruler-num" x="80" y="12">00:00:30</text>
+      <text class="ruler-num" x="180" y="12">00:01:00</text>
+      <text class="ruler-num" x="280" y="12">00:01:30</text>
+      <text class="ruler-num" x="380" y="12">00:02:00</text>
+      <text class="ruler-num" x="455" y="12">00:02:30</text>
+    </g>
+
+    <!-- thumbs lane -->
+    <g transform="translate(0, 36)">
+      <rect class="lane" x="0" y="0" width="500" height="48"/>
+      <g>
+        <rect class="thumb" x="0"   y="3" width="48" height="42"/>
+        <rect class="thumb" x="50"  y="3" width="48" height="42"/>
+        <rect class="thumb" x="100" y="3" width="48" height="42"/>
+        <rect class="thumb" x="150" y="3" width="48" height="42"/>
+        <rect class="thumb" x="200" y="3" width="48" height="42"/>
+        <rect class="thumb" x="250" y="3" width="48" height="42"/>
+        <rect class="thumb" x="300" y="3" width="48" height="42"/>
+        <rect class="thumb" x="350" y="3" width="48" height="42"/>
+        <rect class="thumb" x="400" y="3" width="48" height="42"/>
+        <rect class="thumb" x="450" y="3" width="48" height="42"/>
+      </g>
+    </g>
+
+    <!-- audio lane -->
+    <g transform="translate(0, 88)">
+      <rect class="lane" x="0" y="0" width="500" height="44"/>
+      <!-- a fake waveform: random rect heights -->
+      <g class="wave">
+        <rect x="2"   y="20" width="2" height="6"/>
+        <rect x="8"   y="14" width="2" height="18"/>
+        <rect x="14"  y="6"  width="2" height="34"/>
+        <rect x="20"  y="12" width="2" height="22"/>
+        <rect x="26"  y="18" width="2" height="10"/>
+        <rect x="32"  y="20" width="2" height="6"/>
+        <rect x="38"  y="10" width="2" height="26"/>
+        <rect x="44"  y="6"  width="2" height="34"/>
+        <rect x="50"  y="14" width="2" height="18"/>
+        <rect x="56"  y="20" width="2" height="6"/>
+        <rect x="62"  y="18" width="2" height="10"/>
+        <rect x="68"  y="6"  width="2" height="34"/>
+        <rect x="74"  y="10" width="2" height="26"/>
+        <rect x="80"  y="14" width="2" height="18"/>
+        <rect x="86"  y="20" width="2" height="6"/>
+        <rect x="92"  y="18" width="2" height="10"/>
+        <rect x="98"  y="6"  width="2" height="34"/>
+        <rect x="104" y="14" width="2" height="18"/>
+        <rect x="110" y="20" width="2" height="6"/>
+        <rect x="116" y="10" width="2" height="26"/>
+        <rect x="122" y="6"  width="2" height="34"/>
+        <rect x="128" y="14" width="2" height="18"/>
+        <rect x="134" y="18" width="2" height="10"/>
+        <rect x="140" y="20" width="2" height="6"/>
+        <rect x="146" y="10" width="2" height="26"/>
+        <rect x="152" y="6"  width="2" height="34"/>
+        <rect x="158" y="14" width="2" height="18"/>
+        <rect x="164" y="20" width="2" height="6"/>
+        <rect x="170" y="18" width="2" height="10"/>
+        <rect x="176" y="6"  width="2" height="34"/>
+        <rect x="182" y="14" width="2" height="18"/>
+        <rect x="188" y="10" width="2" height="26"/>
+        <rect x="194" y="6"  width="2" height="34"/>
+        <rect x="200" y="14" width="2" height="18"/>
+        <rect x="206" y="20" width="2" height="6"/>
+        <rect x="212" y="18" width="2" height="10"/>
+        <rect x="218" y="14" width="2" height="18"/>
+        <rect x="224" y="10" width="2" height="26"/>
+        <rect x="230" y="6"  width="2" height="34"/>
+        <rect x="236" y="14" width="2" height="18"/>
+        <rect x="242" y="18" width="2" height="10"/>
+        <rect x="248" y="20" width="2" height="6"/>
+        <rect x="254" y="14" width="2" height="18"/>
+        <rect x="260" y="6"  width="2" height="34"/>
+        <rect x="266" y="14" width="2" height="18"/>
+        <rect x="272" y="10" width="2" height="26"/>
+        <rect x="278" y="20" width="2" height="6"/>
+        <rect x="284" y="14" width="2" height="18"/>
+        <rect x="290" y="18" width="2" height="10"/>
+        <rect x="296" y="6"  width="2" height="34"/>
+        <rect x="302" y="14" width="2" height="18"/>
+        <rect x="308" y="10" width="2" height="26"/>
+        <rect x="314" y="20" width="2" height="6"/>
+        <rect x="320" y="14" width="2" height="18"/>
+        <rect x="326" y="6"  width="2" height="34"/>
+        <rect x="332" y="14" width="2" height="18"/>
+        <rect x="338" y="18" width="2" height="10"/>
+        <rect x="344" y="10" width="2" height="26"/>
+        <rect x="350" y="6"  width="2" height="34"/>
+        <rect x="356" y="14" width="2" height="18"/>
+        <rect x="362" y="20" width="2" height="6"/>
+        <rect x="368" y="18" width="2" height="10"/>
+        <rect x="374" y="14" width="2" height="18"/>
+        <rect x="380" y="10" width="2" height="26"/>
+        <rect x="386" y="20" width="2" height="6"/>
+        <rect x="392" y="14" width="2" height="18"/>
+        <rect x="398" y="6"  width="2" height="34"/>
+        <rect x="404" y="14" width="2" height="18"/>
+        <rect x="410" y="18" width="2" height="10"/>
+        <rect x="416" y="20" width="2" height="6"/>
+        <rect x="422" y="10" width="2" height="26"/>
+        <rect x="428" y="6"  width="2" height="34"/>
+        <rect x="434" y="14" width="2" height="18"/>
+        <rect x="440" y="20" width="2" height="6"/>
+        <rect x="446" y="18" width="2" height="10"/>
+        <rect x="452" y="14" width="2" height="18"/>
+        <rect x="458" y="10" width="2" height="26"/>
+        <rect x="464" y="6"  width="2" height="34"/>
+        <rect x="470" y="14" width="2" height="18"/>
+        <rect x="476" y="18" width="2" height="10"/>
+        <rect x="482" y="20" width="2" height="6"/>
+        <rect x="488" y="14" width="2" height="18"/>
+        <rect x="494" y="10" width="2" height="26"/>
+      </g>
+    </g>
+
+    <!-- motion lane -->
+    <g transform="translate(0, 136)">
+      <rect class="lane" x="0" y="0" width="500" height="32"/>
+      <path class="motion" d="M0,32 L0,28 L40,18 L80,26 L120,8 L160,22 L200,12 L240,30 L280,16 L320,4 L360,18 L400,28 L440,14 L480,22 L500,28 L500,32 Z"/>
+    </g>
+
+    <!-- markers lane -->
+    <g transform="translate(0, 172)">
+      <rect class="lane" x="0" y="0" width="500" height="32"/>
+      <circle class="marker-pt" cx="50"  cy="16" r="4"/>
+      <circle class="marker-pt" cx="150" cy="16" r="4"/>
+      <rect   class="marker-seg" x="220" y="10" width="80" height="12" rx="2"/>
+      <circle class="marker-pt" cx="380" cy="16" r="4" fill="#22c55e"/>
+    </g>
+
+    <!-- playhead -->
+    <line class="playhead" x1="180" y1="0" x2="180" y2="204"/>
+
+  </g>
+
+  <!-- callouts -->
+  <g class="callout">
+    <text x="120" y="328">Tier swap is automatic — 1s ↔ 5f thumbs, 1s ↔ 100ms ↔ 10ms waveforms.</text>
+  </g>
+
+  <text class="sub" x="20" y="356">The playhead is the yellow vertical line. It updates 60 times per second without re-rendering React —</text>
+  <text class="sub" x="20" y="372">that's why scrubbing stays smooth even with hundreds of markers and thousands of thumbs.</text>
+</svg>

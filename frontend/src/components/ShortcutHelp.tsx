@@ -51,6 +51,27 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
+    title: "Sync timeline",
+    shortcuts: [
+      { keys: ["click", "click"], label: "Click a marker on each lane to snap" },
+      { keys: ["←", "→"], label: "Nudge selected lane ±1 frame" },
+      { keys: ["Shift", "←", "→"], label: "Nudge ±10 frames" },
+      { keys: ["Alt", "←", "→"], label: "Nudge ±1 second" },
+      { keys: ["Esc"], label: "Cancel snap candidate" },
+    ],
+  },
+  {
+    title: "Assembly editor",
+    shortcuts: [
+      { keys: ["←", "→"], label: "Move selected clip ±1 frame" },
+      { keys: ["Shift", "←", "→"], label: "±10 frames" },
+      { keys: ["Alt", "←", "→"], label: "±1 second" },
+      { keys: ["↑", "↓"], label: "Move clip to track above / below" },
+      { keys: ["Del"], label: "Remove selected clip" },
+      { keys: ["Esc"], label: "Deselect" },
+    ],
+  },
+  {
     title: "Help",
     shortcuts: [
       { keys: ["?"], label: "Show this shortcut overlay" },

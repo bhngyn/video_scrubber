@@ -64,7 +64,7 @@ def ffprobe_video_packet_count(path: Path) -> int:
             "likely no video stream or unreadable file"
         )
     try:
-        return int(out)
+        return int(out.rstrip(",").strip())
     except ValueError as exc:
         raise ProxyValidationError(
             f"ffprobe returned unparseable nb_read_packets={out!r} for {path}"

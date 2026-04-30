@@ -1,5 +1,6 @@
-import type { ButtonHTMLAttributes } from "react";
+import type { ButtonHTMLAttributes, ReactNode } from "react";
 import { cn } from "@/lib/cn";
+import { Tip } from "./Tooltip";
 
 type Variant = "primary" | "secondary" | "ghost" | "danger";
 type Size = "sm" | "md";
@@ -7,6 +8,10 @@ type Size = "sm" | "md";
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: Variant;
   size?: Size;
+  /** Keyboard shortcut, e.g. "M" or "Shift+Enter". Renders as a `<kbd>` tooltip on hover/focus. */
+  shortcut?: string;
+  /** Tooltip label, shown alongside the shortcut. Defaults to the button's `aria-label` or `title`. */
+  tip?: ReactNode;
 }
 
 const VARIANTS: Record<Variant, string> = {
@@ -29,9 +34,11 @@ export function Button({
   variant = "secondary",
   size = "md",
   className,
+  shortcut,
+  tip,
   ...rest
 }: ButtonProps) {
-  return (
+  const btn = (
     <button
       className={cn(
         "inline-flex items-center justify-center gap-1.5 font-medium transition-colors",
@@ -43,5 +50,12 @@ export function Button({
       )}
       {...rest}
     />
+  );
+  if (!shortcut && !tip) return btn;
+  const label = tip ?? rest["aria-label"] ?? rest.title ?? "";
+  return (
+    <Tip label={label} shortcut={shortcut}>
+      {btn}
+    </Tip>
   );
 }

@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 380" font-family="ui-sans-serif, system-ui, -apple-system" font-size="13">
+  <defs>
+    <marker id="arr2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7aa7ff"/>
+    </marker>
+    <style>
+      .box { fill: #14181f; stroke: #2e2e2e; stroke-width: 1.4; }
+      .browser { fill: #0c1726; stroke: #4f7ed1; }
+      .nginx { fill: #0e1a14; stroke: #46a758; }
+      .backend { fill: #1a1326; stroke: #8a6cd6; }
+      .worker { fill: #261714; stroke: #d68a6c; }
+      .db { fill: #1c1c0e; stroke: #c9c14d; }
+      .lbl { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .arrow { stroke: #7aa7ff; stroke-width: 1.6; fill: none; }
+    </style>
+  </defs>
+  <rect width="720" height="380" fill="#0a0a0a"/>
+
+  <!-- Browser -->
+  <g transform="translate(20,30)">
+    <rect class="box browser" x="0" y="0" width="160" height="60" rx="6"/>
+    <text class="lbl" x="80" y="26" text-anchor="middle">Browser</text>
+    <text class="sub" x="80" y="46" text-anchor="middle">localhost:666</text>
+  </g>
+
+  <!-- nginx -->
+  <g transform="translate(220,30)">
+    <rect class="box nginx" x="0" y="0" width="160" height="60" rx="6"/>
+    <text class="lbl" x="80" y="26" text-anchor="middle">nginx</text>
+    <text class="sub" x="80" y="46" text-anchor="middle">gateway · range serves /data</text>
+  </g>
+
+  <!-- backend / frontend -->
+  <g transform="translate(420,10)">
+    <rect class="box backend" x="0" y="0" width="220" height="60" rx="6"/>
+    <text class="lbl" x="110" y="26" text-anchor="middle">backend (FastAPI)</text>
+    <text class="sub" x="110" y="46" text-anchor="middle">REST · SSE · enqueues jobs</text>
+  </g>
+  <g transform="translate(420,80)">
+    <rect class="box backend" x="0" y="0" width="220" height="48" rx="6"/>
+    <text class="lbl" x="110" y="22" text-anchor="middle">frontend (Vite + React)</text>
+    <text class="sub" x="110" y="40" text-anchor="middle">player · timeline · markers</text>
+  </g>
+
+  <!-- worker -->
+  <g transform="translate(220,160)">
+    <rect class="box worker" x="0" y="0" width="220" height="80" rx="6"/>
+    <text class="lbl" x="110" y="24" text-anchor="middle">worker</text>
+    <text class="sub" x="110" y="44" text-anchor="middle">ffmpeg · ffprobe</text>
+    <text class="sub" x="110" y="62" text-anchor="middle">analysis pool · proxy pool</text>
+  </g>
+
+  <!-- DB -->
+  <g transform="translate(480,160)">
+    <rect class="box db" x="0" y="0" width="160" height="60" rx="6"/>
+    <text class="lbl" x="80" y="24" text-anchor="middle">SQLite (WAL)</text>
+    <text class="sub" x="80" y="44" text-anchor="middle">incidents · jobs · markers</text>
+  </g>
+
+  <!-- data volumes -->
+  <g transform="translate(40,260)">
+    <rect class="box" x="0" y="0" width="220" height="60" rx="6"/>
+    <text class="lbl" x="110" y="24" text-anchor="middle">data/</text>
+    <text class="sub" x="110" y="44" text-anchor="middle">originals · derived</text>
+  </g>
+  <g transform="translate(290,260)">
+    <rect class="box" x="0" y="0" width="220" height="60" rx="6"/>
+    <text class="lbl" x="110" y="24" text-anchor="middle">proxy-data/  (optional ext.)</text>
+    <text class="sub" x="110" y="44" text-anchor="middle">large proxy.mp4 spillover</text>
+  </g>
+
+  <!-- arrows -->
+  <line class="arrow" x1="180" y1="60" x2="218" y2="60" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="380" y1="50" x2="420" y2="40" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="380" y1="68" x2="420" y2="100" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="540" y1="128" x2="540" y2="158" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="440" y1="190" x2="478" y2="190" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="330" y1="240" x2="180" y2="260" marker-end="url(#arr2)"/>
+  <line class="arrow" x1="300" y1="90" x2="260" y2="260" marker-end="url(#arr2)"/>
+
+  <!-- Caption -->
+  <text class="sub" x="20" y="350">Four containers: nginx, backend, worker, frontend. SQLite is shared via volume mount.</text>
+  <text class="sub" x="20" y="366">No network calls during ingest or playback — everything runs locally.</text>
+</svg>

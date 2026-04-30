@@ -1,0 +1,98 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 320" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <marker id="arr3" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#666"/>
+    </marker>
+    <style>
+      .stage { fill: #14181f; stroke: #2e2e2e; stroke-width: 1.2; }
+      .req { fill: #1a1209; stroke: #f59e0b; }
+      .step { fill: #1a1a1a; stroke: #2e2e2e; }
+      .lbl { fill: #e6e6e6; font-weight: 600; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .unlocks { fill: #6a8aa8; font-size: 10px; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .req-text { fill: #f59e0b; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; }
+    </style>
+  </defs>
+  <rect width="720" height="320" fill="#0a0a0a"/>
+
+  <text class="sub" x="20" y="22" font-size="13" font-weight="600" fill="#e6e6e6">Ingest pipeline · 9 stages per video</text>
+  <text class="sub" x="20" y="40">Earlier stages unlock the UI. Later stages add resolution to scrubbing.</text>
+
+  <!-- 9 boxes in two rows: 5 + 4 -->
+  <g transform="translate(20, 70)">
+    <!-- Row 1 -->
+    <g transform="translate(0,0)">
+      <rect class="stage req" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="req-text" x="8" y="14">REQUIRED</text>
+      <text class="lbl" x="8" y="32">hash</text>
+      <text class="unlocks" x="8" y="50">SHA-256 of original</text>
+    </g>
+    <g transform="translate(135,0)">
+      <rect class="stage req" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="req-text" x="8" y="14">REQUIRED</text>
+      <text class="lbl" x="8" y="32">probe</text>
+      <text class="unlocks" x="8" y="50">video appears in UI</text>
+    </g>
+    <g transform="translate(270,0)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">proxy</text>
+      <text class="unlocks" x="8" y="36">720p H.264 all-intra</text>
+      <text class="unlocks" x="8" y="50">→ playback works</text>
+    </g>
+    <g transform="translate(405,0)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">waveform_1s</text>
+      <text class="unlocks" x="8" y="36">coarse audio peaks</text>
+      <text class="unlocks" x="8" y="50">→ rough scrubbing</text>
+    </g>
+    <g transform="translate(540,0)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">thumbs_1s</text>
+      <text class="unlocks" x="8" y="36">1 sprite per second</text>
+      <text class="unlocks" x="8" y="50">→ thumb strip</text>
+    </g>
+
+    <!-- Row 2 -->
+    <g transform="translate(0,90)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">waveform_100ms</text>
+      <text class="unlocks" x="8" y="36">medium peaks</text>
+    </g>
+    <g transform="translate(135,90)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">waveform_10ms</text>
+      <text class="unlocks" x="8" y="36">fine peaks (zoomed)</text>
+    </g>
+    <g transform="translate(270,90)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">thumbs_5f</text>
+      <text class="unlocks" x="8" y="36">1 sprite per 5 frames</text>
+    </g>
+    <g transform="translate(405,90)">
+      <rect class="stage step" x="0" y="0" width="120" height="56" rx="5"/>
+      <text class="lbl" x="8" y="20">motion</text>
+      <text class="unlocks" x="8" y="36">scene-change signal</text>
+    </g>
+
+    <!-- arrows row 1 -->
+    <line x1="120" y1="28" x2="135" y2="28" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <line x1="255" y1="28" x2="270" y2="28" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <line x1="390" y1="28" x2="405" y2="28" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <line x1="525" y1="28" x2="540" y2="28" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <!-- wrap -->
+    <path d="M 660 28 Q 690 28 690 73 Q 690 118 60 118 Q 30 118 30 90" stroke="#666" stroke-width="1.2" fill="none" marker-end="url(#arr3)"/>
+    <!-- arrows row 2 -->
+    <line x1="120" y1="118" x2="135" y2="118" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <line x1="255" y1="118" x2="270" y2="118" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+    <line x1="390" y1="118" x2="405" y2="118" stroke="#666" stroke-width="1.2" marker-end="url(#arr3)"/>
+  </g>
+
+  <!-- Reading order legend -->
+  <g transform="translate(20, 240)">
+    <rect class="req" width="14" height="14" x="0" y="-10" rx="2"/>
+    <text class="sub" x="22" y="2">Required — if hash or probe fails, the video is rejected and removed.</text>
+    <rect class="step" width="14" height="14" x="0" y="22" rx="2"/>
+    <text class="sub" x="22" y="34">Progressive — UI features become available as each completes.</text>
+    <text class="sub" x="0" y="64">The frontend doesn't gate the whole video on all jobs being ready. The timeline gets richer in waves.</text>
+  </g>
+</svg>

@@ -1,39 +1,30 @@
 /**
  * Multi-video sync review.
  *
- * The user explicitly noted these fixtures aren't suitable for sync testing —
- * they'll validate this feature later with purpose-built data. So this page is
- * intentionally minimal: it ships the *mechanics* (single shared playhead,
- * per-lane offset_frames, per-lane independent <video> elements) without the
- * picture-in-picture polish the plan describes.
+ * Compact layout: a single live-video preview row fills the upper half of the
+ * viewport (one tile per source, all driven by the shared playhead with their
+ * per-member offset_frames). The multi-lane sync timeline sits below for
+ * alignment editing (drag, snap, marker click, ←/→ nudge, REF pin).
  */
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState, useEffect } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronLeft, Pause, Play } from "lucide-react";
 
 import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
-import { TextInput } from "@/components/Field";
-import { proxyUrl } from "@/timeline/assets";
+import { LivePreviewRow } from "@/components/sync/LivePreviewRow";
+import { MultiLaneSyncTimeline } from "@/components/sync/MultiLaneSyncTimeline";
 import { api } from "@/lib/api";
-import { useSyncGroup, useUpdateSyncMember } from "@/lib/queries";
+import { useSyncGroup } from "@/lib/queries";
 import type { VideoRead } from "@/lib/types";
 import { usePlayhead } from "@/store/playhead";
-import { formatFrameLabel, formatTimecode, frameToTime } from "@/util/frames";
-
-type Member = ReturnType<typeof useSyncGroup>["data"] extends infer R
-  ? R extends { members: Array<infer M> }
-    ? M
-    : never
-  : never;
+import { formatFrameLabel, formatTimecode } from "@/util/frames";
 
 export default function SyncReview() {
   const { id: incidentId = "", sgId = "" } = useParams<{ id: string; sgId: string }>();
   const { data: group } = useSyncGroup(sgId);
-  const updateMember = useUpdateSyncMember(sgId);
 
-  // Pre-fetch each member video's metadata.
   const memberVideos = useQuery({
     queryKey: ["sync", sgId, "videos"],
     enabled: Boolean(group),
@@ -49,11 +40,9 @@ export default function SyncReview() {
   const [primaryIdx, setPrimaryIdx] = useState(0);
   const videoRefs = useRef<(HTMLVideoElement | null)[]>([]);
 
-  // Pick a master FPS for the shared playhead — the primary video's.
   const masterFps = videos[primaryIdx]?.fps ?? 30;
   const masterFrameCount = videos[primaryIdx]?.frame_count ?? null;
 
-  // Bind master metadata to playhead store.
   useEffect(() => {
     if (!videos[primaryIdx]) return;
     usePlayhead.getState().setVideoMetadata({
@@ -62,68 +51,26 @@ export default function SyncReview() {
     });
   }, [primaryIdx, masterFps, masterFrameCount]);
 
-  // Drive secondary videos from the playhead. We listen at human speed (rAF
-  // is overkill here since seeking is fps-bounded anyway).
-  useEffect(() => {
-    if (!group) return;
-    let raf = 0;
-    const tick = () => {
-      const ph = usePlayhead.getState();
-      group.members.forEach((m, i) => {
-        const v = videoRefs.current[i];
-        if (!v) return;
-        const vid = videos[i];
-        if (!vid) return;
-        if (i === primaryIdx) return; // primary drives itself
-        const fps = vid.fps ?? masterFps;
-        const targetSec = ph.seconds - m.offset_frames / fps;
-        const tolerance = 1 / Math.max(1, fps);
-        if (!ph.playing && Math.abs(v.currentTime - targetSec) > tolerance / 2) {
-          v.currentTime = Math.max(0, targetSec);
-        } else if (ph.playing && Math.abs(v.currentTime - targetSec) > tolerance) {
-          v.currentTime = Math.max(0, targetSec);
-        }
-        // Mirror play state.
-        if (ph.playing && v.paused) void v.play().catch(() => {});
-        else if (!ph.playing && !v.paused) v.pause();
-      });
-      raf = requestAnimationFrame(tick);
-    };
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [group, videos, primaryIdx, masterFps]);
-
-  // Bind primary <video> events: drive the playhead from its frames.
-  useEffect(() => {
-    const v = videoRefs.current[primaryIdx];
-    if (!v) return;
-    const onTime = () => usePlayhead.getState().setSeconds(v.currentTime);
-    const onPlay = () => usePlayhead.getState().setPlaying(true);
-    const onPause = () => usePlayhead.getState().setPlaying(false);
-    v.addEventListener("timeupdate", onTime);
-    v.addEventListener("play", onPlay);
-    v.addEventListener("pause", onPause);
-    return () => {
-      v.removeEventListener("timeupdate", onTime);
-      v.removeEventListener("play", onPlay);
-      v.removeEventListener("pause", onPause);
-    };
-  }, [primaryIdx, videos.length]);
-
   const playhead = usePlayhead();
-
   const playPause = () => {
-    const v = videoRefs.current[primaryIdx];
-    if (!v) return;
-    if (v.paused) void v.play();
-    else v.pause();
-  };
-
-  const offsetCommit = (m: Member, raw: string) => {
-    const n = Number.parseInt(raw, 10);
-    if (Number.isFinite(n)) {
-      updateMember.mutate({ id: m.id, offset_frames: n });
-    }
+    if (!group) return;
+    const primary = videoRefs.current[primaryIdx];
+    if (!primary) return;
+    const willPlay = primary.paused;
+    // Resync each secondary to its target time before commanding play/pause so
+    // the user sees instant, in-sync action — don't wait for the RAF tick to
+    // catch up.
+    group.members.forEach((m, i) => {
+      const v = videoRefs.current[i];
+      if (!v) return;
+      if (i !== primaryIdx) {
+        const fps = videos[i]?.fps ?? masterFps;
+        const targetSec = primary.currentTime - m.offset_frames / fps;
+        v.currentTime = Math.max(0, targetSec);
+      }
+      if (willPlay) void v.play().catch(() => {});
+      else v.pause();
+    });
   };
 
   if (!group) {
@@ -147,101 +94,52 @@ export default function SyncReview() {
         </Link>
       }
     >
-      <div className="border-b border-border px-3 py-1.5 bg-panel text-sm">
-        <span className="font-medium">{group.name || "Untitled sync group"}</span>
-        <span className="ml-2 text-xs text-ink-tertiary">
-          {group.members.length} videos
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-2 p-2">
-        {group.members.map((m, i) => {
-          const vid = videos[i];
-          const isPrimary = i === primaryIdx;
-          return (
-            <div
-              key={m.id}
-              className={
-                "border bg-panel rounded overflow-hidden " +
-                (isPrimary ? "border-accent" : "border-border")
-              }
-            >
-              <div className="px-2 py-1 flex items-center gap-2 text-xs bg-card">
-                <button
-                  onClick={() => setPrimaryIdx(i)}
-                  className={
-                    "px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider " +
-                    (isPrimary
-                      ? "bg-accent text-page"
-                      : "bg-card border border-border text-ink-secondary hover:text-ink-primary")
-                  }
-                >
-                  {isPrimary ? "primary" : "make primary"}
-                </button>
-                <span className="font-mono text-ink-secondary truncate flex-1" title={vid?.original_filename}>
-                  {vid?.original_filename ?? m.video_id.slice(0, 8)}
-                </span>
-                <span className="text-ink-tertiary">offset</span>
-                <OffsetField
-                  initial={m.offset_frames}
-                  onCommit={(v) => offsetCommit(m, v)}
-                />
-                <span className="text-ink-tertiary">f</span>
-              </div>
-              {vid && (
-                <video
-                  ref={(el) => {
-                    videoRefs.current[i] = el;
-                  }}
-                  src={proxyUrl(incidentId, m.video_id)}
-                  controls={false}
-                  preload="auto"
-                  muted={!isPrimary}
-                  className="w-full bg-black aspect-video object-contain"
-                />
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <div className="border-t border-border bg-panel px-3 py-2 flex items-center gap-3">
-        <Button size="sm" variant="primary" onClick={playPause}>
-          {playhead.playing ? <Pause size={14} /> : <Play size={14} />}
-        </Button>
-        <div className="text-sm font-mono">
-          <span className="text-ink-primary">{formatTimecode(playhead.seconds)}</span>
-          <span className="text-ink-tertiary mx-2">/</span>
-          <span className="text-accent">{formatFrameLabel(playhead.frame)}</span>
+      <div className="flex flex-col flex-1 min-h-0">
+        {/* Compact toolbar: group name + transport + TC. Replaces the old
+            group-name row, ALIGNMENT instructions row, and footer. */}
+        <div className="h-9 shrink-0 border-b border-border bg-panel px-3 flex items-center gap-3 text-sm">
+          <span className="font-medium truncate">
+            {group.name || "Untitled sync group"}
+          </span>
+          <span className="text-xs text-ink-tertiary shrink-0">
+            {group.members.length} videos
+          </span>
+          <Button size="sm" variant="primary" onClick={playPause} className="ml-2">
+            {playhead.playing ? <Pause size={14} /> : <Play size={14} />}
+          </Button>
+          <div className="text-xs font-mono shrink-0">
+            <span className="text-ink-primary">{formatTimecode(playhead.seconds)}</span>
+            <span className="text-ink-tertiary mx-1.5">/</span>
+            <span className="text-accent">{formatFrameLabel(playhead.frame)}</span>
+          </div>
+          <span
+            className="ml-auto text-[11px] text-ink-tertiary truncate"
+            title="Click a marker on two lanes to snap. Drag a lane to nudge. ←/→ to nudge by one frame."
+          >
+            Drag lanes to nudge · ←/→ one frame · click two markers to snap
+          </span>
         </div>
-        <div className="ml-auto text-xs text-ink-tertiary">
-          Sync mechanics shipped; clap-point validation needs purpose-built test data.
-        </div>
+
+        {/* Live previews fill the available height between toolbar and timeline. */}
+        {videos.length > 0 && (
+          <LivePreviewRow
+            group={group}
+            videos={videos}
+            primaryIdx={primaryIdx}
+            setPrimaryIdx={setPrimaryIdx}
+            videoRefs={videoRefs}
+          />
+        )}
+
+        {/* Visual alignment editor */}
+        {videos.length > 0 && (
+          <MultiLaneSyncTimeline
+            group={group}
+            videos={videos}
+            primaryMemberId={group.members[primaryIdx]?.id ?? null}
+          />
+        )}
       </div>
     </AppShell>
-  );
-
-  void frameToTime; // keep import
-}
-
-function OffsetField({
-  initial,
-  onCommit,
-}: {
-  initial: number;
-  onCommit: (raw: string) => void;
-}) {
-  const [v, setV] = useState(String(initial));
-  useEffect(() => setV(String(initial)), [initial]);
-  return (
-    <TextInput
-      value={v}
-      onChange={(e) => setV(e.target.value)}
-      onBlur={() => onCommit(v)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-      }}
-      className="font-mono text-xs w-20"
-    />
   );
 }

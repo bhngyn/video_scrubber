@@ -1,0 +1,100 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 360" font-family="ui-sans-serif, system-ui" font-size="12">
+  <defs>
+    <marker id="arr11" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0,0 L10,5 L0,10 z" fill="#7aa7ff"/>
+    </marker>
+    <style>
+      .panel { fill: #14181f; stroke: #2a2a2a; }
+      .src { fill: #1a1a1a; stroke: #2e2e2e; }
+      .clip-v0 { fill: #2a3344; stroke: #4f7ed1; stroke-width: 1.4; }
+      .clip-v1 { fill: #2a3a2a; stroke: #46a758; stroke-width: 1.4; }
+      .lane-bg { fill: #1c2230; stroke: #2a3140; }
+      .lbl { fill: #e6e6e6; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 11px; }
+      .title { fill: #e6e6e6; font-weight: 600; }
+      .sub { fill: #8a8a8a; font-size: 11px; }
+      .arrow { stroke: #7aa7ff; stroke-width: 1.4; fill: none; stroke-dasharray: 4 3; }
+      .clip-text { fill: #fff; font-size: 10px; font-weight: 600; }
+      .ruler { fill: #aaa; font-family: ui-monospace, SF Mono, Menlo, monospace; font-size: 9px; }
+    </style>
+  </defs>
+  <rect width="720" height="360" fill="#0a0a0a"/>
+
+  <text class="title" x="20" y="22">Assembly tracks</text>
+  <text class="sub" x="20" y="40">Drag segment markers (left palette) onto tracks (right). Tracks stack — V1 plays over V0.</text>
+
+  <!-- LEFT: source palette -->
+  <g transform="translate(20, 70)">
+    <rect class="panel" x="0" y="0" width="200" height="240" rx="4"/>
+    <text class="title" x="10" y="20">Source clips</text>
+
+    <!-- video group -->
+    <g transform="translate(10, 36)">
+      <rect class="src" x="0" y="0" width="180" height="60" rx="3"/>
+      <text class="lbl" x="8" y="18">▼ MED_012.mp4</text>
+      <rect fill="#3b82f6" x="14" y="26" width="10" height="10" rx="2"/>
+      <text class="lbl" x="32" y="36">Verbal exchange</text>
+      <text class="sub" x="32" y="50">f1800 → f2400 · 600f</text>
+    </g>
+
+    <g transform="translate(10, 110)">
+      <rect class="src" x="0" y="0" width="180" height="60" rx="3"/>
+      <text class="lbl" x="8" y="18">▼ MED_021.mp4</text>
+      <rect fill="#22c55e" x="14" y="26" width="10" height="10" rx="2"/>
+      <text class="lbl" x="32" y="36">B-roll wide</text>
+      <text class="sub" x="32" y="50">f600 → f900 · 300f</text>
+    </g>
+
+    <g transform="translate(10, 184)">
+      <rect class="src" x="0" y="0" width="180" height="40" rx="3"/>
+      <text class="lbl" x="8" y="18">▶ MED_009.mp4</text>
+      <text class="sub" x="8" y="32">Add whole video as clip</text>
+    </g>
+  </g>
+
+  <!-- RIGHT: assembly timeline -->
+  <g transform="translate(240, 70)">
+    <rect class="panel" x="0" y="0" width="460" height="240" rx="4"/>
+    <text class="title" x="10" y="20">Working cut · 30 fps</text>
+
+    <!-- ruler -->
+    <g transform="translate(10, 36)">
+      <text class="ruler" x="0" y="0">0:00</text>
+      <text class="ruler" x="100" y="0">0:10</text>
+      <text class="ruler" x="200" y="0">0:20</text>
+      <text class="ruler" x="300" y="0">0:30</text>
+      <text class="ruler" x="400" y="0">0:40</text>
+    </g>
+
+    <!-- V0 lane -->
+    <g transform="translate(10, 56)">
+      <rect class="lane-bg" x="0" y="0" width="440" height="40" rx="2"/>
+      <text class="ruler" x="-2" y="-2" fill="#888">V0</text>
+      <rect class="clip-v0" x="0" y="4" width="220" height="32" rx="2"/>
+      <text class="clip-text" x="10" y="24">Verbal exchange · 600f</text>
+    </g>
+
+    <!-- V1 lane -->
+    <g transform="translate(10, 110)">
+      <rect class="lane-bg" x="0" y="0" width="440" height="40" rx="2"/>
+      <text class="ruler" x="-2" y="-2" fill="#888">V1</text>
+      <rect class="clip-v1" x="120" y="4" width="100" height="32" rx="2"/>
+      <text class="clip-text" x="128" y="24">B-roll wide</text>
+    </g>
+
+    <!-- V2 add track placeholder -->
+    <g transform="translate(10, 164)">
+      <rect class="lane-bg" x="0" y="0" width="440" height="32" rx="2" stroke-dasharray="3 3"/>
+      <text class="sub" x="220" y="20" text-anchor="middle">+ Add track (V2)</text>
+    </g>
+
+    <!-- comment -->
+    <text class="sub" x="10" y="222">Higher-numbered tracks render on top of lower ones.</text>
+  </g>
+
+  <!-- Drag arrows -->
+  <line class="arrow" x1="200" y1="100" x2="252" y2="124" marker-end="url(#arr11)"/>
+  <line class="arrow" x1="200" y1="170" x2="372" y2="180" marker-end="url(#arr11)"/>
+
+  <text class="sub" x="20" y="334">In Premiere terms: each track becomes a video track in the exported sequence; the sequence frame rate is the assembly's,</text>
+  <text class="sub" x="20" y="350">not the source clip's. Sources speed-mismatch into the sequence frame rate per Premiere's normal rules.</text>
+</svg>

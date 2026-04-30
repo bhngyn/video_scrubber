@@ -2,7 +2,7 @@
  * Right rail editor for the currently-selected marker. Autosaves on blur.
  */
 import { useEffect, useState } from "react";
-import { Trash2 } from "lucide-react";
+import { Trash2, X } from "lucide-react";
 
 import { Button } from "@/components/Button";
 import { AutosaveIndicator } from "@/components/AutosaveIndicator";
@@ -47,11 +47,13 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
     value: label,
     initial: marker?.label ?? "",
     save: async (v) => marker && update.mutateAsync({ id: marker.id, patch: { label: v } }),
+    flushOnUnmount: true,
   });
   const descSave = useAutosave({
     value: description,
     initial: marker?.description ?? "",
     save: async (v) => marker && update.mutateAsync({ id: marker.id, patch: { description: v } }),
+    flushOnUnmount: true,
   });
   const catSave = useAutosave({
     value: category,
@@ -64,6 +66,7 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
         patch: { category: v, color: resolved.color },
       });
     },
+    flushOnUnmount: true,
   });
 
   if (!marker) {
@@ -95,7 +98,16 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
     "idle";
 
   return (
-    <aside className="w-[320px] border-l border-border bg-panel flex flex-col overflow-y-auto">
+    <aside
+      className="w-[320px] border-l border-border bg-panel flex flex-col overflow-y-auto"
+      onKeyDown={(e) => {
+        if (e.key === "Escape") {
+          e.stopPropagation();
+          (e.target as HTMLElement | null)?.blur?.();
+          setSelected(null);
+        }
+      }}
+    >
       <header className="px-3 py-2 border-b border-border flex items-center justify-between">
         <div className="flex items-center gap-2">
           <span
@@ -106,7 +118,18 @@ export function MarkerEditPanel({ videoId, fps, markers }: Props) {
             {marker.kind === "segment" ? "Segment marker" : "Point marker"}
           </span>
         </div>
-        <AutosaveIndicator state={aggregate} />
+        <div className="flex items-center gap-2">
+          <AutosaveIndicator state={aggregate} />
+          <button
+            type="button"
+            onClick={() => setSelected(null)}
+            className="text-ink-tertiary hover:text-ink-primary p-1 -m-1"
+            aria-label="Close marker editor"
+            title="Close (Esc)"
+          >
+            <X size={14} />
+          </button>
+        </div>
       </header>
 
       <div className="px-3 py-3 space-y-3">

@@ -9,6 +9,7 @@ import { Modal } from "@/components/Modal";
 import { AutosaveIndicator } from "@/components/AutosaveIndicator";
 import { IngestPanel } from "@/components/IngestPanel";
 import { SyncGroupsSection } from "@/components/SyncGroupsSection";
+import { AssembliesSection } from "@/components/assembly/AssembliesSection";
 import { useAutosave } from "@/hooks/useAutosave";
 import {
   useDeleteIncident,
@@ -150,6 +151,10 @@ export default function IncidentDetail() {
 
         <section className="mb-6">
           <SyncGroupsSection incidentId={incident.id} />
+        </section>
+
+        <section className="mb-6">
+          <AssembliesSection incidentId={incident.id} />
         </section>
 
         <footer className="flex items-center justify-between pt-4 border-t border-border">
