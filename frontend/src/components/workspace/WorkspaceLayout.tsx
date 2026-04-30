@@ -143,8 +143,9 @@ export default function WorkspaceLayout() {
     [nameSave, caseSave, investigatorSave].find((s) => s.state === "error")
       ?.error;
 
-  // Phash similarity for the multi-angle dock's representative moment.
+  // Scene-match similarity for the multi-angle dock's representative moment.
   const threshold = useCaseBoardSelection((s) => s.threshold);
+  const browseTab = useCaseBoardSelection((s) => s.tab);
   const { data: scene } = useIncidentSceneMatches(id, threshold);
   const moments = useMemo(
     () => (scene ? computeMoments(scene) : []),
@@ -167,6 +168,17 @@ export default function WorkspaceLayout() {
   const lastAssemblyId = useWorkspace((s) => lastForIncident(s, id).assemblyId);
 
   const mode = modeFromPath(location.pathname, id);
+
+  // Scene-match threshold is only meaningful where match results are visible:
+  // Browse Timeline / Scenes (master-timeline marks, MomentsList), Mark
+  // (SceneMatchStrip), Compose (ComposeIndex's "draft from matching scene").
+  // The chip's *value* stays global — Command Palette and the multi-angle
+  // dock keep reading it transparently — but rendering it on Sync, Deliver,
+  // or the Markers/Types tabs implies it controls something there. It doesn't.
+  const showThresholdChip =
+    mode === "mark" ||
+    mode === "compose" ||
+    (mode === "browse" && (browseTab === "timeline" || browseTab === "scenes"));
 
   if (incidentQuery.isLoading) {
     return (
@@ -228,7 +240,7 @@ export default function WorkspaceLayout() {
     <AppShell
       rightSlot={
         <div className="flex items-center gap-3">
-          <ThresholdChip />
+          {showThresholdChip && <ThresholdChip />}
           <AutosaveIndicator state={aggregate} errorMessage={aggregateError} />
         </div>
       }
