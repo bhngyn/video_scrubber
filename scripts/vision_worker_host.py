@@ -42,6 +42,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import io
 import json
 import os
 import signal
@@ -69,6 +70,11 @@ BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:666").rstrip("/")
 POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 HEARTBEAT_INTERVAL = float(os.environ.get("HEARTBEAT_INTERVAL", "30.0"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "30.0"))
+# Live query server: backend POSTs crop/image search queries here so they
+# get embedded by the warm MPS pipeline instead of an in-container CPU
+# torch install. 127.0.0.1 only — no external exposure.
+QUERY_HOST = os.environ.get("VISION_QUERY_HOST", "127.0.0.1")
+QUERY_PORT = int(os.environ.get("VISION_HOST_QUERY_PORT", "8765"))
 
 WORKER_ID = f"host/{socket.gethostname()}/{os.getpid()}"
 WORKER_ID_PREFIX = "host/"
@@ -448,6 +454,7 @@ async def _main() -> int:
     except Exception as exc:  # noqa: BLE001
         _log(f"reconcile failed (non-fatal): {exc}")
 
+    query_server = _start_query_server()
     hb_task = asyncio.create_task(_heartbeat_loop())
     try:
         await _claim_loop()
@@ -455,7 +462,98 @@ async def _main() -> int:
         hb_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await hb_task
+        if query_server is not None:
+            query_server.shutdown()
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Live query HTTP server
+# ---------------------------------------------------------------------------
+#
+# Backend posts an image to /embed-image; we run it through the already-warm
+# pipeline.encoder and return the raw float32 LE embedding bytes. Localhost-
+# bound; no auth, no TLS — relies on the OS firewall for network isolation.
+
+
+def _start_query_server():
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import threading
+
+    class _Handler(BaseHTTPRequestHandler):
+        # Quiet the per-request access log; we have our own.
+        def log_message(self, fmt: str, *args: Any) -> None:  # noqa: A003
+            return
+
+        def do_GET(self) -> None:  # noqa: N802
+            if self.path != "/health":
+                self.send_error(404)
+                return
+            try:
+                pipeline = _load_pipeline_once()
+                payload = json.dumps(
+                    {"ok": True, "encoder": pipeline.encoder_name}
+                ).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(payload)))
+                self.end_headers()
+                self.wfile.write(payload)
+            except Exception as exc:  # noqa: BLE001
+                msg = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
+                self.send_response(503)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+
+        def do_POST(self) -> None:  # noqa: N802
+            if self.path != "/embed-image":
+                self.send_error(404)
+                return
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 25_000_000:
+                self.send_error(400, "missing or oversized body")
+                return
+            raw = self.rfile.read(length)
+            t0 = time.monotonic()
+            try:
+                from PIL import Image
+
+                img = Image.open(io.BytesIO(raw))
+                img.load()
+                if img.mode != "RGB":
+                    img = img.convert("RGB")
+                pipeline = _load_pipeline_once()
+                emb = pipeline.embed_image(img)
+            except Exception as exc:  # noqa: BLE001
+                _log(f"embed-image failed: {exc!r}")
+                msg = json.dumps({"error": str(exc)}).encode("utf-8")
+                self.send_response(500)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(msg)))
+                self.end_headers()
+                self.wfile.write(msg)
+                return
+            ms = int((time.monotonic() - t0) * 1000)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Content-Length", str(len(emb)))
+            self.send_header("X-Encoder", pipeline.encoder_name)
+            self.send_header("X-Embed-Ms", str(ms))
+            self.end_headers()
+            self.wfile.write(emb)
+
+    try:
+        server = ThreadingHTTPServer((QUERY_HOST, QUERY_PORT), _Handler)
+    except OSError as exc:
+        _log(f"query server bind failed on {QUERY_HOST}:{QUERY_PORT}: {exc}")
+        return None
+    threading.Thread(
+        target=server.serve_forever, name="vision-query-server", daemon=True
+    ).start()
+    _log(f"query server listening on http://{QUERY_HOST}:{QUERY_PORT}")
+    return server
 
 
 if __name__ == "__main__":

@@ -12,6 +12,11 @@ structlog>=24.1
 orjson>=3.9
 psutil>=5.9
 numpy>=1.26
+# Pillow is required for visual-search endpoints: read uploaded images,
+# crop the proxy frame to the requested bbox, JPEG-encode the crop for
+# the host vision worker. Tiny (~5MB) and unrelated to torch — torch
+# stays out of the backend image; the host worker carries it.
+pillow>=10.0
 pytest>=8.0
 pytest-asyncio>=0.23
 httpx>=0.27

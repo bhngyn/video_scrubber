@@ -259,6 +259,12 @@ class _Pipeline:
             encoder=self.encoder_name,
         )
 
+    def embed_image(self, image: "Image.Image") -> bytes:
+        """Embed one PIL image without running the detector. Used by the
+        host worker's query endpoint to serve crop/region searches from the
+        backend without forcing torch into the backend image."""
+        return self._embed_pil(image)
+
     # ------------------------------------------------------------------ private
 
     def _embed_pil(self, image: "Image.Image") -> bytes:

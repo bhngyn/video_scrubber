@@ -36,6 +36,16 @@ services:
       - DEV_INGEST_FROM_PATH=${DEV_INGEST_FROM_PATH:-1}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - CONTAINER_ROLE=backend
+      # Backend → host vision worker URL for live crop / image search
+      # queries. The host worker (started via `make install-vision-worker`)
+      # listens on 127.0.0.1:8765 by default; from inside the container
+      # `host.docker.internal` resolves to the Mac/Win host. On Linux,
+      # set HOST_GATEWAY=host-gateway in your shell and this picks it up.
+      - VISION_HOST_QUERY_URL=${VISION_HOST_QUERY_URL:-http://host.docker.internal:8765}
+    extra_hosts:
+      # Linux's Docker doesn't auto-resolve host.docker.internal; this gives
+      # the container a route to the host. No-op on Mac/Win.
+      - "host.docker.internal:host-gateway"
     volumes:
       - ./data:/data
       - "${PROXY_DATA_ROOT:-./data}:/proxy-data"
