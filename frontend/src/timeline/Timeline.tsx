@@ -43,6 +43,7 @@ import {
   usePlayhead,
 } from "@/store/playhead";
 import { useMarkerSelection } from "@/store/markers";
+import { cn } from "@/lib/cn";
 import type { MarkerRead } from "@/lib/types";
 import type { WaveformData } from "@/util/waveform";
 
@@ -63,6 +64,13 @@ import { hexToNum } from "./shared/colors";
 import type { ThumbsTier } from "./shared/tiers";
 import { useSpikes, type Spike, type SpikeResult } from "./spikes";
 
+export type LaneJobStatus =
+  | "pending"
+  | "processing"
+  | "ready"
+  | "failed"
+  | undefined;
+
 export interface TimelineProps {
   incidentId: string;
   videoId: string;
@@ -70,6 +78,10 @@ export interface TimelineProps {
   frameCount: number | null;
   duration: number | null;
   markers: MarkerRead[];
+  /** Status of `thumbs_1s` job — drives the FRAMES lane caption. */
+  thumbsJobStatus?: LaneJobStatus;
+  /** Status of `motion` job — drives the MOTION lane caption. */
+  motionJobStatus?: LaneJobStatus;
 }
 
 const BG_COLOR = 0x0f0f12;
@@ -90,7 +102,16 @@ const MOTION_HI = 0xffb224;
 const CENTERLINE = 0x2a2a31;
 
 export function Timeline(props: TimelineProps) {
-  const { incidentId, videoId, fps, frameCount, duration, markers } = props;
+  const {
+    incidentId,
+    videoId,
+    fps,
+    frameCount,
+    duration,
+    markers,
+    thumbsJobStatus,
+    motionJobStatus,
+  } = props;
 
   const rootRef = useRef<HTMLDivElement>(null);
   const labelLayerRef = useRef<HTMLDivElement>(null);
@@ -131,11 +152,13 @@ export function Timeline(props: TimelineProps) {
   frameCountRef.current = frameCount;
   markersRef.current = markers;
 
-  const { thumbsTier, waveformTier: _waveformTier, thumbs, waveform } = useTiers(
-    incidentId,
-    videoId,
-    fps,
-  );
+  const {
+    thumbsTier,
+    waveformTier: _waveformTier,
+    thumbs,
+    thumbsAlt,
+    waveform,
+  } = useTiers(incidentId, videoId, fps);
   const motion = useMotion(incidentId, videoId, true);
   const spikeResult = useSpikes(incidentId, videoId);
   const spikeResultRef = useRef<SpikeResult | null>(spikeResult);
@@ -392,7 +415,15 @@ export function Timeline(props: TimelineProps) {
     const w = widthRef.current;
     if (!layer || w <= 0) return;
 
-    const data = thumbs.data as ThumbsResource | undefined;
+    // Prefer the active tier; fall back to whichever tier *did* finish
+    // loading so the lane never sits empty just because the chosen tier's
+    // job lags behind the other.
+    let activeTier: ThumbsTier = thumbsTier;
+    let data = thumbs.data as ThumbsResource | undefined;
+    if (!data && thumbsAlt.data) {
+      data = thumbsAlt.data as ThumbsResource;
+      activeTier = thumbsTier === "1s" ? "5f" : "1s";
+    }
     if (!data) {
       layer.removeChildren();
       // Destroy pooled textures referencing the prior atlas.
@@ -404,7 +435,7 @@ export function Timeline(props: TimelineProps) {
     }
 
     // Ensure a base Texture exists for this tier (one per atlas image).
-    const tierTex = ensureThumbsTexture(thumbsTier, data);
+    const tierTex = ensureThumbsTexture(activeTier, data);
     if (!tierTex) return;
 
     const tileW = data.manifest.tile_w;
@@ -636,13 +667,16 @@ export function Timeline(props: TimelineProps) {
         });
       } else {
         if (startPx < -8 || startPx > w + 8) continue;
-        // Pin: triangle on top of vertical stem.
+        // Pin: triangle on top of vertical stem. Round x and use a 2px stem
+        // so the marker stays visible at any DPR — a 1px stem at sub-pixel
+        // offsets snaps off-pixel and effectively disappears.
+        const x = Math.round(startPx);
         g.poly([
-          startPx, y + 4,
-          startPx - 5, y + 12,
-          startPx + 5, y + 12,
+          x, y + 4,
+          x - 5, y + 12,
+          x + 5, y + 12,
         ]).fill(tint);
-        g.rect(Math.round(startPx), y + 12, 1, height - 14).fill(
+        g.rect(x - 1, y + 12, 2, height - 14).fill(
           m.id === selectedId ? 0xffffff : tint,
         );
       }
@@ -682,7 +716,18 @@ export function Timeline(props: TimelineProps) {
       unsubSel();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [thumbs.data, waveform.data, motion.data, fps, frameCount, markers, thumbsTier, spikeResult]);
+  }, [thumbs.data, thumbsAlt.data, waveform.data, motion.data, fps, frameCount, markers, thumbsTier, spikeResult]);
+
+  // Lane-status captions tell the user *why* a lane is empty when its
+  // backing job is still running or has failed. When the asset is present
+  // (or the alt tier is filling in), no caption renders.
+  const thumbsCaption =
+    !thumbs.data && !thumbsAlt.data
+      ? laneCaption("thumbnails", thumbsJobStatus, thumbs.isError)
+      : null;
+  const motionCaption = !motion.data
+    ? laneCaption("motion", motionJobStatus, motion.isError)
+    : null;
 
   return (
     <div className="relative bg-page select-none">
@@ -700,6 +745,40 @@ export function Timeline(props: TimelineProps) {
             className="absolute inset-x-0 top-0 pointer-events-none"
             style={{ height: LANE_RULER_H }}
           />
+          {thumbsCaption && (
+            <div
+              className={cn(
+                "absolute left-2 right-2 flex items-center pointer-events-none",
+                "text-prose-xs font-tabular",
+                thumbsCaption.tone === "error"
+                  ? "text-feedback-error"
+                  : "text-ink-tertiary",
+              )}
+              style={{
+                top: LANE_OFFSETS.thumbs,
+                height: LANE_THUMBS_H,
+              }}
+            >
+              {thumbsCaption.text}
+            </div>
+          )}
+          {motionCaption && (
+            <div
+              className={cn(
+                "absolute left-2 right-2 flex items-center pointer-events-none",
+                "text-prose-xs font-tabular",
+                motionCaption.tone === "error"
+                  ? "text-feedback-error"
+                  : "text-ink-tertiary",
+              )}
+              style={{
+                top: LANE_OFFSETS.motion,
+                height: LANE_MOTION_H,
+              }}
+            >
+              {motionCaption.text}
+            </div>
+          )}
         </div>
       </div>
 
@@ -716,6 +795,31 @@ export function Timeline(props: TimelineProps) {
       </div>
     </div>
   );
+}
+
+/**
+ * Compute a "why is this lane empty?" caption, given the job status and
+ * the query-error flag for the asset. Returns null when no caption should
+ * render (the most common case — the lane will fill in shortly).
+ */
+function laneCaption(
+  what: string,
+  status: LaneJobStatus,
+  isError: boolean,
+): { text: string; tone: "info" | "error" } | null {
+  if (status === "failed" || isError) {
+    return { text: `${what} failed — see job log`, tone: "error" };
+  }
+  if (status === "pending" || status === "processing") {
+    return { text: `Generating ${what}…`, tone: "info" };
+  }
+  if (status === "ready") {
+    // Job done but query hasn't resolved yet — treat as a quick "Loading…".
+    return { text: "Loading…", tone: "info" };
+  }
+  // Status unknown (job kind not present in the jobs array yet) — keep
+  // quiet rather than show a confusing message.
+  return null;
 }
 
 /**

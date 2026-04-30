@@ -10,15 +10,16 @@
  * provided by WorkspaceLayout — this component owns only the body.
  */
 import { useRef, useState, useEffect } from "react";
-import { useOutletContext, useParams } from "react-router-dom";
+import { useNavigate, useOutletContext, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Pause, Play } from "lucide-react";
 
 import { Button } from "@/components/Button";
+import { HeaderPicker } from "@/components/HeaderPicker";
 import { LivePreviewRow } from "@/components/sync/LivePreviewRow";
 import { MultiLaneSyncTimeline } from "@/components/sync/MultiLaneSyncTimeline";
 import { api } from "@/lib/api";
-import { useSyncGroup } from "@/lib/queries";
+import { useSyncGroup, useSyncGroups } from "@/lib/queries";
 import type { VideoRead } from "@/lib/types";
 import { usePlayhead } from "@/store/playhead";
 import { useWorkspace } from "@/store/workspace";
@@ -29,7 +30,9 @@ export default function SyncMode() {
   const { incident } = useOutletContext<WorkspaceContext>();
   const incidentId = incident.id;
   const { sgId = "" } = useParams<{ sgId: string }>();
+  const navigate = useNavigate();
   const { data: group } = useSyncGroup(sgId);
+  const { data: allGroups = [] } = useSyncGroups(incidentId);
 
   const rememberSyncGroup = useWorkspace((s) => s.rememberSyncGroup);
   useEffect(() => {
@@ -97,12 +100,19 @@ export default function SyncMode() {
         {/* Compact toolbar: group name + transport + TC. Replaces the old
             group-name row, ALIGNMENT instructions row, and footer. */}
         <div className="h-9 shrink-0 border-b border-border bg-panel px-3 flex items-center gap-3 text-sm">
-          <span className="font-medium truncate">
-            {group.name || "Untitled sync group"}
-          </span>
-          <span className="text-xs text-ink-tertiary shrink-0">
-            {group.members.length} videos
-          </span>
+          <HeaderPicker
+            current={{
+              id: group.id,
+              label: group.name || "Untitled sync group",
+              sublabel: `${group.members.length} videos`,
+            }}
+            items={allGroups.map((g) => ({
+              id: g.id,
+              label: g.name || "Untitled sync group",
+              sublabel: `${g.members.length} videos`,
+            }))}
+            onPick={(id) => navigate(`/incidents/${incidentId}/sync-groups/${id}`)}
+          />
           <Button size="sm" variant="primary" onClick={playPause} className="ml-2">
             {playhead.playing ? <Pause size={14} /> : <Play size={14} />}
           </Button>

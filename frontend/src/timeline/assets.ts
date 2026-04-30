@@ -46,26 +46,36 @@ export function useThumbs(
       const manifestUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.json`);
       const spriteUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.jpg`);
 
-      const manifestRes = await fetch(manifestUrl);
-      if (!manifestRes.ok) throw new Error(`thumbs ${tier} manifest ${manifestRes.status}`);
-      const manifest = (await manifestRes.json()) as ThumbsManifest;
+      try {
+        const manifestRes = await fetch(manifestUrl);
+        if (!manifestRes.ok)
+          throw new Error(`thumbs ${tier} manifest ${manifestRes.status}`);
+        const manifest = (await manifestRes.json()) as ThumbsManifest;
 
-      const image = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = () => reject(new Error("thumbs sprite failed to load"));
-        img.src = spriteUrl;
-      });
+        const image = await new Promise<HTMLImageElement>((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => reject(new Error("thumbs sprite failed to load"));
+          img.src = spriteUrl;
+        });
 
-      const tileIndexForFrame = (frame: number, fps: number) => {
-        if (manifest.count <= 0) return 0;
-        const idx = tier === "1s"
-          ? Math.floor(frame / Math.max(1, fps))    // 1 thumb per source-second
-          : Math.floor(frame / 5);                  // 1 thumb per 5 frames
-        return Math.max(0, Math.min(manifest.count - 1, idx));
-      };
+        const tileIndexForFrame = (frame: number, fps: number) => {
+          if (manifest.count <= 0) return 0;
+          const idx =
+            tier === "1s"
+              ? Math.floor(frame / Math.max(1, fps)) // 1 thumb per source-second
+              : Math.floor(frame / 5); //               1 thumb per 5 frames
+          return Math.max(0, Math.min(manifest.count - 1, idx));
+        };
 
-      return { manifest, image, tileIndexForFrame };
+        return { manifest, image, tileIndexForFrame };
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          // eslint-disable-next-line no-console
+          console.warn(`[timeline] thumbs ${tier} load failed`, { videoId, err });
+        }
+        throw err;
+      }
     },
   });
 }
@@ -82,10 +92,18 @@ export function useWaveform(
     staleTime: Infinity,
     queryFn: async () => {
       const url = derivedUrl(incidentId, videoId, `waveform_${tier}.bin`);
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`waveform ${tier} ${res.status}`);
-      const buf = await res.arrayBuffer();
-      return parseWaveform(buf);
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`waveform ${tier} ${res.status}`);
+        const buf = await res.arrayBuffer();
+        return parseWaveform(buf);
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          // eslint-disable-next-line no-console
+          console.warn(`[timeline] waveform ${tier} load failed`, { videoId, err });
+        }
+        throw err;
+      }
     },
   });
 }
@@ -111,9 +129,17 @@ export function useMotion(incidentId: string, videoId: string, enabled: boolean)
     staleTime: Infinity,
     queryFn: async () => {
       const url = derivedUrl(incidentId, videoId, "motion.json");
-      const res = await fetch(url);
-      if (!res.ok) throw new Error(`motion ${res.status}`);
-      return (await res.json()) as MotionData;
+      try {
+        const res = await fetch(url);
+        if (!res.ok) throw new Error(`motion ${res.status}`);
+        return (await res.json()) as MotionData;
+      } catch (err) {
+        if (import.meta.env.DEV) {
+          // eslint-disable-next-line no-console
+          console.warn(`[timeline] motion load failed`, { videoId, err });
+        }
+        throw err;
+      }
     },
   });
 }

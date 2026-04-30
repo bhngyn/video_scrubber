@@ -80,6 +80,20 @@ export function MultiAnglePlayer({
   const leaderFps = angles[0]?.fps ?? 30;
   const leaderStartFrame = angles[0]?.startFrameInSource ?? 0;
 
+  // Slider window: ±10 s around the moment, plus the moment band width itself.
+  // Lets the investigator scrub the seconds before/after to confirm a match
+  // without leaving the overlay. Recomputed only on moment / leader change.
+  const leaderWitness = moment?.witnesses[0];
+  const bandFrames =
+    leaderWitness && leaderWitness.end_frame > leaderWitness.start_frame
+      ? leaderWitness.end_frame - leaderWitness.start_frame
+      : 0;
+  const windowFrames = Math.round(10 * leaderFps);
+  const sliderMin = -windowFrames;
+  const sliderMax = windowFrames + bandFrames;
+  const clampMaster = (f: number) =>
+    Math.max(sliderMin, Math.min(sliderMax, f));
+
   // Reset frame and pause whenever the moment changes.
   useEffect(() => {
     masterFrameRef.current = 0;
@@ -105,11 +119,11 @@ export function MultiAnglePlayer({
       } else if (e.key === "ArrowRight") {
         e.preventDefault();
         const stepFrames = e.shiftKey ? 10 : 1;
-        seekTo(masterFrameRef.current + stepFrames);
+        seekTo(clampMaster(masterFrameRef.current + stepFrames));
       } else if (e.key === "ArrowLeft") {
         e.preventDefault();
         const stepFrames = e.shiftKey ? 10 : 1;
-        seekTo(masterFrameRef.current - stepFrames);
+        seekTo(clampMaster(masterFrameRef.current - stepFrames));
       }
     };
     window.addEventListener("keydown", onKey);
@@ -273,11 +287,22 @@ export function MultiAnglePlayer({
             >
               {playing ? <Pause size={14} /> : <Play size={14} />}
             </Button>
-            <span className="text-prose-xs text-ink-tertiary font-tabular tracking-wider">
+            <span className="text-prose-xs text-ink-tertiary font-tabular tracking-wider shrink-0">
               {formatTimecode(masterFrame / leaderFps)}
             </span>
-            <span className="text-prose-xs text-ink-tertiary">
-              ←/→ frame · Shift+←/→ ten frames · Esc close
+            <input
+              type="range"
+              min={sliderMin}
+              max={sliderMax}
+              step={1}
+              value={clampMaster(masterFrame)}
+              onPointerDown={() => setPlaying(false)}
+              onChange={(e) => seekTo(Number(e.target.value))}
+              className="flex-1 accent-accent-primary"
+              aria-label="Scrub multi-angle preview"
+            />
+            <span className="text-prose-xs text-ink-tertiary shrink-0">
+              ←/→ frame · Shift+←/→ ten frames
             </span>
           </footer>
         </Dialog.Content>
