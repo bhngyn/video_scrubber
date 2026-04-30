@@ -142,23 +142,38 @@ export function AssemblyTimeline({
     if (x < 0) return 0;
     return Math.max(0, Math.min(extent, Math.round(x / Math.max(0.001, pxPerFrame))));
   };
-  const onPlayheadPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+  // Playhead scrub handlers — bound to the *ruler* and the grip only.
+  // Earlier these lived on the whole `data-playhead-host` container, which
+  // meant clicks on clips (or the gaps between them) were picked up as
+  // playhead scrubs whenever the clip's own pointerdown didn't catch
+  // first. That made small clips effectively unselectable. Restricting
+  // scrubbing to the ruler/grip removes the conflict completely.
+  const beginPlayheadScrub = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    if ((e.target as HTMLElement).closest("[data-clip-id]")) return;
-    if ((e.target as HTMLElement).closest("[data-track-gutter]")) return;
-    const f = xToFrame(e.clientX, e.currentTarget);
-    setPlayheadFrame(f);
+    const host = (e.currentTarget as HTMLElement).closest(
+      "[data-playhead-host]",
+    ) as HTMLElement | null;
+    if (!host) return;
+    setPlayheadFrame(xToFrame(e.clientX, host));
     playheadDragRef.current.active = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
-  const onPlayheadPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+  const continuePlayheadScrub = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!playheadDragRef.current.active) return;
-    setPlayheadFrame(xToFrame(e.clientX, e.currentTarget));
+    const host = (e.currentTarget as HTMLElement).closest(
+      "[data-playhead-host]",
+    ) as HTMLElement | null;
+    if (!host) return;
+    setPlayheadFrame(xToFrame(e.clientX, host));
   };
-  const onPlayheadPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
+  const endPlayheadScrub = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!playheadDragRef.current.active) return;
     playheadDragRef.current.active = false;
-    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Capture may have already been released (e.g. pointercancel raced).
+    }
   };
 
   // Compare-strip items: one per clip overlapping the playhead.
@@ -414,10 +429,6 @@ export function AssemblyTimeline({
           data-playhead-host
           className="relative"
           style={{ width: GUTTER_WIDTH + usableWidth + 16 }}
-          onPointerDown={onPlayheadPointerDown}
-          onPointerMove={onPlayheadPointerMove}
-          onPointerUp={onPlayheadPointerUp}
-          onPointerCancel={onPlayheadPointerUp}
         >
           <Ruler
             extent={extent}
@@ -425,6 +436,9 @@ export function AssemblyTimeline({
             pxPerFrame={pxPerFrame}
             gutterWidth={GUTTER_WIDTH}
             width={usableWidth}
+            onScrubStart={beginPlayheadScrub}
+            onScrubMove={continuePlayheadScrub}
+            onScrubEnd={endPlayheadScrub}
           />
           {/* Playhead line spanning the tracks region. The line itself stays
               pointer-events:none so it doesn't block clicks on the clips it
@@ -450,34 +464,21 @@ export function AssemblyTimeline({
               }}
               onPointerDown={(e) => {
                 e.stopPropagation();
-                if (e.button !== 0) return;
-                const host = (e.currentTarget as HTMLElement).closest(
-                  "[data-playhead-host]",
-                ) as HTMLElement | null;
-                if (!host) return;
-                playheadDragRef.current.active = true;
-                (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-                setPlayheadFrame(xToFrame(e.clientX, host));
+                beginPlayheadScrub(e);
               }}
               onPointerMove={(e) => {
                 if (!playheadDragRef.current.active) return;
                 e.stopPropagation();
-                const host = (e.currentTarget as HTMLElement).closest(
-                  "[data-playhead-host]",
-                ) as HTMLElement | null;
-                if (!host) return;
-                setPlayheadFrame(xToFrame(e.clientX, host));
+                continuePlayheadScrub(e);
               }}
               onPointerUp={(e) => {
                 if (!playheadDragRef.current.active) return;
                 e.stopPropagation();
-                playheadDragRef.current.active = false;
-                (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                endPlayheadScrub(e);
               }}
               onPointerCancel={(e) => {
                 if (!playheadDragRef.current.active) return;
-                playheadDragRef.current.active = false;
-                (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+                endPlayheadScrub(e);
               }}
               title="Drag to scrub the playhead"
             />
@@ -609,12 +610,18 @@ function Ruler({
   pxPerFrame,
   gutterWidth,
   width,
+  onScrubStart,
+  onScrubMove,
+  onScrubEnd,
 }: {
   extent: number;
   fps: number;
   pxPerFrame: number;
   gutterWidth: number;
   width: number;
+  onScrubStart?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onScrubMove?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  onScrubEnd?: (e: React.PointerEvent<HTMLDivElement>) => void;
 }) {
   const totalSec = extent / Math.max(1, fps);
   const target = Math.max(2, width / 80);
@@ -635,13 +642,17 @@ function Ruler({
   }
   return (
     <div
-      className="sticky top-0 z-10 h-6 bg-card border-b border-border"
-      style={{ height: RULER_HEIGHT }}
+      className="sticky top-0 z-10 h-6 bg-card border-b border-border cursor-ew-resize"
+      style={{ height: RULER_HEIGHT, touchAction: "none" }}
+      onPointerDown={onScrubStart}
+      onPointerMove={onScrubMove}
+      onPointerUp={onScrubEnd}
+      onPointerCancel={onScrubEnd}
     >
       {ticks.map((t, i) => (
         <div
           key={i}
-          className="absolute top-0 bottom-0 border-l border-border flex items-end pl-1"
+          className="absolute top-0 bottom-0 border-l border-border flex items-end pl-1 pointer-events-none"
           style={{ left: t.x }}
         >
           <span className="text-[10px] font-mono text-ink-tertiary translate-y-[2px]">
