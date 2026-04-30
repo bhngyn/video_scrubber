@@ -78,6 +78,7 @@ async def run(ctx: JobContext) -> None:
             f"(minimum {_MIN_FREE_BYTES}); is the external drive full or unmounted?"
         )
 
+    ctx.set_stage("preparing")
     settings = get_settings()
     preset = settings.proxy_x264_preset
     if preset not in _VALID_X264_PRESETS:
@@ -136,6 +137,14 @@ async def run(ctx: JobContext) -> None:
             if pct != last_progress:
                 last_progress = pct
                 ctx.job.progress = pct
+                # Stage = "encoding"; detail = "M:SS / M:SS" so the user sees
+                # forward motion without watching a single % tick.
+                ctx.set_stage("encoding")
+                d_m, d_s = divmod(int(duration), 60)
+                c_m, c_s = divmod(int(current_s), 60)
+                ctx.set_progress_detail(
+                    f"{c_m}:{c_s:02d} / {d_m}:{d_s:02d}"
+                )
                 now = time.monotonic()
                 if not pending_flush and now - last_flush >= _PROGRESS_FLUSH_INTERVAL_S:
                     pending_flush = True
@@ -162,7 +171,10 @@ async def run(ctx: JobContext) -> None:
     # Post-encode validation. ffmpeg can mux a file that lacks a decodable SPS
     # — the file is well-formed but unplayable. Raise so the runner flips the
     # job to failed; the UI then exposes the "Re-encode proxy" recovery path.
+    ctx.set_stage("validating")
+    ctx.set_progress_detail(None)
     await asyncio.to_thread(validate_proxy_or_raise, target)
     ctx.log(f"proxy: validated decodable video packets in {target}")
 
+    ctx.set_stage(None)
     await ctx.set_progress(100)

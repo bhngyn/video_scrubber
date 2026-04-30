@@ -25,6 +25,7 @@ import type {
   IncidentSummary,
   IncidentUpdate,
   JobRead,
+  JobsSummary,
   MarkerCategoryCreate,
   MarkerCategoryRead,
   MarkerCategoryUpdate,
@@ -803,4 +804,46 @@ export function useRegenerateProxy(videoId: string) {
       qc.invalidateQueries({ queryKey: k.proxyStorage });
     },
   });
+}
+
+/**
+ * App-wide job-queue summary, fetched as a one-shot first then live-updated
+ * via SSE while the page is open. Keeps the queue badge in the app header
+ * fresh without each page mounting its own polling loop.
+ *
+ * The first call hits ``/api/jobs/summary`` (cheap, single round-trip) so the
+ * UI has data before the SSE handshake completes; the SSE stream then takes
+ * over as the source of truth.
+ */
+export function useJobsSummary() {
+  const qc = useQueryClient();
+  const query = useQuery({
+    queryKey: ["jobs", "summary"] as const,
+    queryFn: () => api.get<JobsSummary>("/api/jobs/summary"),
+    // SSE keeps it fresh; this is just the initial load.
+    staleTime: 5_000,
+  });
+
+  useEffect(() => {
+    // Defensive: jsdom (test env) and a handful of older browsers lack
+    // EventSource. Fall back to the periodic refetch baked into useQuery.
+    if (typeof window === "undefined") return;
+    if (typeof EventSource === "undefined") return;
+    const es = new EventSource("/api/jobs/stream");
+    const onSummary = (ev: MessageEvent) => {
+      try {
+        const data = JSON.parse((ev as MessageEvent).data) as JobsSummary;
+        qc.setQueryData(["jobs", "summary"], data);
+      } catch (e) {
+        // Ignore malformed payloads — next tick replaces them.
+      }
+    };
+    es.addEventListener("summary", onSummary as EventListener);
+    return () => {
+      es.removeEventListener("summary", onSummary as EventListener);
+      es.close();
+    };
+  }, [qc]);
+
+  return query;
 }

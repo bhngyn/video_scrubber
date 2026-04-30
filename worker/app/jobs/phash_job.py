@@ -164,6 +164,9 @@ async def run(ctx: JobContext) -> None:
         await ctx.set_progress(100)
         return
 
+    ctx.set_stage("hashing")
+    ctx.set_progress_detail(f"{len(sample_secs)} samples")
+
     # Hash on a worker thread — Pillow + DCT are CPU-bound and would otherwise
     # block the event loop while every other coro waits.
     def hash_all() -> list[tuple[int, float, int]]:

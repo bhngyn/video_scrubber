@@ -201,6 +201,14 @@ class ProcessingJob(Base):
         SAEnum(JobStatus, native_enum=False), nullable=False, default=JobStatus.pending, index=True
     )
     progress: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    # Short, human-readable stage label updated by the job handler (e.g.
+    # "decoding", "embedding", "writing"). Surfaced to the UI alongside the
+    # progress bar so a long-running job doesn't look frozen at "47%".
+    stage: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # Fine-grained detail accompanying the stage label (e.g. "312/600 frames").
+    # Optional — many jobs only need ``stage``. Kept separate so the UI can
+    # style stage as a label and detail as a tabular-numerals counter.
+    progress_detail: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
     error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     worker_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)

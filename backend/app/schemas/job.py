@@ -13,6 +13,11 @@ class JobRead(BaseModel):
     kind: str
     status: str
     progress: int
+    # Optional human-readable stage label set by the worker (e.g. "decoding",
+    # "embedding"). Surfaced in the UI alongside the bar so a long-running
+    # job doesn't look frozen at "47%".
+    stage: str | None = None
+    progress_detail: str | None = None
     error: str | None
     attempts: int
     worker_id: str | None

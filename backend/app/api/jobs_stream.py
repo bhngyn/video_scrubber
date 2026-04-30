@@ -25,10 +25,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sse_starlette.sse import EventSourceResponse
 
-from video_explorer_common.db.models import Incident, ProcessingJob, Video
+from video_explorer_common.db.models import Incident, JobStatus, ProcessingJob, Video
 from video_explorer_common.db.session import session_factory
 from video_explorer_common.log import get_logger
 
+from app.services.job_eta import estimate_eta_seconds
 from app.services.sse_buffer import record as record_sse
 
 router = APIRouter(tags=["sse"])
@@ -39,10 +40,23 @@ HEARTBEAT_S = 15.0
 
 
 def _digest(jobs: list[dict[str, Any]]) -> str:
-    """Stable hash so we only emit when something changed."""
+    """Stable hash so we only emit when something changed.
+
+    Includes the new ``stage`` / ``progress_detail`` / ``eta_seconds``
+    fields so substage-only changes (no progress %) still tick the SSE.
+    """
     canonical = json.dumps(
         [
-            (j["id"], j["status"], j["progress"], j["error"], j["finished_at"])
+            (
+                j["id"],
+                j["status"],
+                j["progress"],
+                j.get("stage"),
+                j.get("progress_detail"),
+                j.get("eta_seconds"),
+                j["error"],
+                j["finished_at"],
+            )
             for j in jobs
         ],
         sort_keys=True,
@@ -51,17 +65,39 @@ def _digest(jobs: list[dict[str, Any]]) -> str:
 
 
 def _job_to_dict(job: ProcessingJob) -> dict[str, Any]:
+    """Serialize a job. ``eta_seconds`` is filled in by the caller (it
+    needs an extra DB read per kind, kept out of this hot path)."""
     return {
         "id": job.id,
         "video_id": job.video_id,
         "kind": job.kind.value if hasattr(job.kind, "value") else job.kind,
         "status": job.status.value if hasattr(job.status, "value") else job.status,
         "progress": job.progress,
+        "stage": job.stage,
+        "progress_detail": job.progress_detail,
+        "eta_seconds": None,  # populated downstream when in-flight
         "error": job.error,
         "attempts": job.attempts,
         "started_at": job.started_at.isoformat() if job.started_at else None,
         "finished_at": job.finished_at.isoformat() if job.finished_at else None,
     }
+
+
+async def _attach_etas(
+    session: AsyncSession,
+    jobs: list[dict[str, Any]],
+) -> None:
+    """In-place: fill ``eta_seconds`` for any job currently processing.
+
+    The estimator caches per-kind for 30s, so a steady-state SSE stream
+    issues at most one extra DB query per visible kind per cache window.
+    """
+    processing = JobStatus.processing.value
+    for j in jobs:
+        if j["status"] == processing and 0 < (j["progress"] or 0) < 100:
+            j["eta_seconds"] = await estimate_eta_seconds(
+                session, j["kind"], int(j["progress"])
+            )
 
 
 async def _snapshot(session: AsyncSession, video_id: str) -> list[dict[str, Any]]:
@@ -70,7 +106,9 @@ async def _snapshot(session: AsyncSession, video_id: str) -> list[dict[str, Any]
         .where(ProcessingJob.video_id == video_id)
         .order_by(ProcessingJob.id.asc())
     )
-    return [_job_to_dict(j) for j in res.scalars().all()]
+    jobs = [_job_to_dict(j) for j in res.scalars().all()]
+    await _attach_etas(session, jobs)
+    return jobs
 
 
 async def _video_exists(session: AsyncSession, video_id: str) -> bool:
@@ -137,6 +175,9 @@ async def _incident_snapshot(
     )
     for job in job_rows.scalars().all():
         grouped.setdefault(job.video_id, []).append(_job_to_dict(job))
+    # Attach ETAs once across the flat list (cache hit on second+ kind).
+    flat = [j for jobs in grouped.values() for j in jobs]
+    await _attach_etas(session, flat)
     return grouped
 
 
