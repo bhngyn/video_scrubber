@@ -12,7 +12,7 @@
  */
 import { useMemo } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Clock, MapPin, Sparkles } from "lucide-react";
+import { Clock, MapPin, Sparkles, Users } from "lucide-react";
 
 import { MasterTimeline } from "@/components/caseboard/MasterTimeline";
 import { MomentsList } from "@/components/caseboard/MomentsList";
@@ -22,8 +22,10 @@ import { MomentInspector } from "@/components/caseboard/MomentInspector";
 import { VideoInspector } from "@/components/caseboard/VideoInspector";
 import { RailAtRest } from "@/components/caseboard/RailAtRest";
 import { SuggestedSyncCard } from "@/components/caseboard/SuggestedSyncCard";
+import { TypesTab } from "@/components/caseboard/TypesTab";
 import {
   useAssemblies,
+  useIdentities,
   useIncidentAllMarkers,
   useIncidentSceneMatches,
   useIncidentVideos,
@@ -56,6 +58,8 @@ export default function BrowseMode() {
   const { data: syncGroups = [] } = useSyncGroups(id);
   const { data: categories } = useMarkerCategories();
   const { data: scene } = useIncidentSceneMatches(id, threshold);
+  const { data: identities = [] } = useIdentities(id);
+  const identitiesCount = identities.length;
 
   const moments = useMemo<Moment[]>(
     () => (scene ? computeMoments(scene) : []),
@@ -79,6 +83,7 @@ export default function BrowseMode() {
     markers: markers.length,
     scenes: moments.length,
     assemblies: assemblies.length,
+    types: identitiesCount,
   };
 
   return (
@@ -105,6 +110,11 @@ export default function BrowseMode() {
           )}
           {tab === "scenes" && <MomentsList incidentId={id} />}
           {tab === "markers" && <AllMarkersTable incidentId={id} />}
+          {tab === "types" && (
+            <div className="h-full flex">
+              <TypesTab incidentId={id} />
+            </div>
+          )}
         </div>
       </div>
 
@@ -135,6 +145,7 @@ interface CountsShape {
   markers: number;
   scenes: number;
   assemblies: number;
+  types: number;
 }
 
 function Tabs({
@@ -155,6 +166,7 @@ function Tabs({
     { key: "timeline", label: "Timeline", count: counts.videos, Icon: Clock },
     { key: "scenes", label: "Scenes", count: counts.scenes, Icon: Sparkles },
     { key: "markers", label: "Markers", count: counts.markers, Icon: MapPin },
+    { key: "types", label: "Types", count: counts.types, Icon: Users },
   ];
   return (
     <div className="flex items-center gap-1 border-b border-border" role="tablist">

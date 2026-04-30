@@ -18,7 +18,7 @@
  */
 import { create } from "zustand";
 
-export type CaseBoardTab = "timeline" | "scenes" | "markers";
+export type CaseBoardTab = "timeline" | "scenes" | "markers" | "types";
 
 interface CaseBoardSelectionState {
   tab: CaseBoardTab;
