@@ -17,6 +17,7 @@ import type {
   AssemblySegmentRead,
   AssemblySegmentUpdate,
   AssemblyUpdate,
+  DuplicateOfInfo,
   IncidentCreate,
   IncidentDuplicates,
   IncidentRead,
@@ -56,6 +57,7 @@ const k = {
     ["incident", incidentId, "scene-matches", threshold] as const,
   duplicates: (incidentId: string) =>
     ["incident", incidentId, "duplicates"] as const,
+  duplicateOf: (videoId: string) => ["video", videoId, "duplicate-of"] as const,
   incidentMarkers: (incidentId: string) =>
     ["incident", incidentId, "all-markers"] as const,
   proxyStorage: ["diag", "storage"] as const,
@@ -695,6 +697,30 @@ export function useIncidentDuplicates(
       api.get<IncidentDuplicates>(`/api/incidents/${incidentId}/duplicates`),
     enabled: (options?.enabled ?? true) && Boolean(incidentId),
     staleTime: 30_000,
+  });
+}
+
+/**
+ * Resolves a video's ``duplicate_of_video_id`` pointer into the canonical
+ * original's filename + incident name so the chip can render readable text.
+ * Pass the duplicate-pointer ID (not the current video's ID) — the hook is
+ * disabled when null so it's safe to call unconditionally from a row.
+ *
+ * The query is keyed by the *target* video id, so two rows that flag the
+ * same canonical original share one cache entry.
+ */
+export function useDuplicateOf(targetVideoId: string | null | undefined) {
+  return useQuery({
+    queryKey: k.duplicateOf(targetVideoId ?? ""),
+    queryFn: () =>
+      api.get<DuplicateOfInfo>(`/api/videos/${targetVideoId}/duplicate-of`),
+    enabled: Boolean(targetVideoId),
+    // Once a duplicate pointer is set it rarely changes; the source video
+    // would need to be deleted (FK SET NULL) for it to vanish.
+    staleTime: 5 * 60_000,
+    // 404 from the backend means the pointer cleared between read and
+    // resolve — silently swallow rather than surface as a user error.
+    retry: false,
   });
 }
 

@@ -13,6 +13,7 @@ class VideoRead(BaseModel):
     original_filename: str
     original_path: str
     original_hash: str | None
+    duplicate_of_video_id: str | None = None
     fps: float | None
     r_frame_rate: str | None
     avg_frame_rate: str | None

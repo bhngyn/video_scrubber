@@ -33,6 +33,7 @@ export interface VideoRead {
   original_filename: string;
   original_path: string;
   original_hash: string | null;
+  duplicate_of_video_id: string | null;
   fps: number | null;
   r_frame_rate: string | null;
   avg_frame_rate: string | null;
@@ -43,6 +44,18 @@ export interface VideoRead {
   codec: string | null;
   audio_codec: string | null;
   created_at: string;
+}
+
+/**
+ * Resolved metadata for a video another video flags as a duplicate. Returned
+ * by ``GET /api/videos/{id}/duplicate-of`` so the chip can render filename
+ * and incident name without bloating every VideoRead in a list response.
+ */
+export interface DuplicateOfInfo {
+  video_id: string;
+  incident_id: string;
+  incident_name: string;
+  original_filename: string;
 }
 
 export type JobStatus = "pending" | "processing" | "ready" | "failed";
