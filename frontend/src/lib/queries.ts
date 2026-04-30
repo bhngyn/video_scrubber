@@ -39,6 +39,8 @@ import type {
   MarkerCreate,
   MarkerRead,
   MarkerUpdate,
+  ProxyDataRootInfo,
+  ProxyDataRootUpdateResult,
   ProxyNukeResult,
   ProxyStorageStats,
   SyncGroupCreate,
@@ -72,6 +74,7 @@ const k = {
   incidentMarkers: (incidentId: string) =>
     ["incident", incidentId, "all-markers"] as const,
   proxyStorage: ["diag", "storage"] as const,
+  proxyDataRoot: ["diag", "proxy-data-root"] as const,
 };
 
 export function useIncidents() {
@@ -794,6 +797,26 @@ export function useNukeAllProxies() {
       qc.invalidateQueries({ queryKey: k.proxyStorage });
       qc.invalidateQueries({ predicate: (q) => q.queryKey[0] === "video" && q.queryKey[2] === "jobs" });
       qc.invalidateQueries({ queryKey: k.incidents });
+    },
+  });
+}
+
+export function useProxyDataRoot(opts?: { refetchInterval?: number | false }) {
+  return useQuery({
+    queryKey: k.proxyDataRoot,
+    queryFn: () => api.get<ProxyDataRootInfo>("/api/_diag/proxy-data-root"),
+    staleTime: 5_000,
+    refetchInterval: opts?.refetchInterval ?? false,
+  });
+}
+
+export function useUpdateProxyDataRoot() {
+  const qc = useQueryClient();
+  return useMutation<ProxyDataRootUpdateResult, Error, { path: string | null }>({
+    mutationFn: (payload) =>
+      api.patch<ProxyDataRootUpdateResult>("/api/_diag/proxy-data-root", payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.proxyDataRoot });
     },
   });
 }

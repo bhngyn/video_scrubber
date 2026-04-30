@@ -341,6 +341,36 @@ export interface ProxyNukeResult {
   jobs_dropped: number;
 }
 
+// /api/_diag/proxy-data-root — Settings → Storage → "Change location" flow.
+// Lets the investigator pick an external drive for proxy storage without
+// touching .env / docker by hand. The bind-mount means the new value only
+// takes effect after `docker compose up -d`; mount.mount_appears_healthy
+// flips true once the user has actually restarted with the drive plugged in.
+export interface ProxyMountHealth {
+  mount_appears_healthy: boolean;
+  exists: boolean;
+  writable: boolean;
+  free_bytes?: number;
+  total_bytes?: number;
+  error?: string;
+  disk_usage_error?: string;
+}
+
+export interface ProxyDataRootInfo {
+  configured_path: string | null;
+  env_file_present: boolean;
+  effective_path_in_container: string;
+  mount: ProxyMountHealth;
+  host_data_root: string | null;
+}
+
+export interface ProxyDataRootUpdateResult {
+  ok: boolean;
+  configured_path: string | null;
+  restart_required: boolean;
+  restart_command: string;
+}
+
 // All job kinds in display order — used by the ingest progress strip.
 export const JOB_KINDS_DISPLAY_ORDER: JobKind[] = [
   "hash",

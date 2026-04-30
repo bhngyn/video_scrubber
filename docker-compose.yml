@@ -52,6 +52,11 @@ services:
       - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
       - ./backend:/app/backend
       - ./common:/app/common
+      # Bind-mount the host's .env so the backend can rewrite a single key
+      # (PROXY_DATA_ROOT) when the user picks a new proxy storage location
+      # from Settings → Storage. Read-write because the diag PATCH endpoint
+      # rewrites the file atomically.
+      - ./.env:/app/.env
     working_dir: /app/backend
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     restart: unless-stopped

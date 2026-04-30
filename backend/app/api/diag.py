@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import os
 import platform
+import re
 import shutil
 import socket
 import subprocess
@@ -15,7 +16,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Body, Depends, HTTPException, Query
+from pydantic import BaseModel, Field
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -43,6 +45,7 @@ from video_explorer_common.storage import (
     waveform_path,
 )
 
+from app.api._env_file import read_key as _env_read_key, write_key as _env_write_key
 from app.services import sse_buffer
 
 router = APIRouter(prefix="/_diag", tags=["diagnostics"])
@@ -558,3 +561,174 @@ async def diag_regenerate_video_proxy(
     await session.refresh(job)
     log.info("proxy_regenerate_enqueued", video_id=video_id, job_id=job.id, force=force)
     return {"ok": True, "job": _job_to_dict(job)}
+
+
+# ---------------------------------------------------------------------------
+# Proxy data-root config — read + change PROXY_DATA_ROOT in the host's .env
+# without making the user open a terminal. The Docker bind-mount means the
+# new value only takes effect after `docker compose up -d`; the GET surfaces
+# enough info that the UI can detect when the restart has happened and the
+# new mount is healthy.
+# ---------------------------------------------------------------------------
+
+
+# Inside the container the proxy bind-mount is always /proxy-data; the host
+# path that feeds it is what we let the user change.
+_PROXY_MOUNT_IN_CONTAINER = Path("/proxy-data")
+# Conservative bound on user-supplied path — long enough for any plausible
+# /Volumes/... target, short enough to keep a malformed value from blowing
+# out the .env file.
+_PATH_MAX_LEN = 1024
+# Anything outside this character class is rejected. Forbids shell
+# metacharacters and control bytes; allows common drive-mount path
+# characters on macOS/Linux (spaces, dots, dashes, parens, slashes).
+_PROXY_PATH_RE = re.compile(r"^[A-Za-z0-9 _\-./()]+$")
+
+
+class ProxyDataRootUpdate(BaseModel):
+    path: str | None = Field(
+        default=None,
+        description=(
+            "Absolute host path for proxy storage. Pass null/empty to clear "
+            "(reverts to the default — proxies live next to data_root)."
+        ),
+    )
+
+
+def _env_path() -> Path:
+    """Where the bind-mounted host `.env` file lives inside this container.
+
+    Set via volume mount in docker-compose.yml; we don't rely on a settings
+    field because this is purely a backend-internal detail.
+    """
+    return Path("/app/.env")
+
+
+def _validate_proxy_path(raw: str) -> str:
+    """Trim + sanity-check a user-supplied host path for PROXY_DATA_ROOT.
+
+    Backend can't see the host filesystem so we validate syntax only:
+    absolute path, reasonable length, no shell metacharacters. The actual
+    "does the directory exist" check happens after restart via the GET
+    endpoint's mount-health probe.
+    """
+    s = raw.strip()
+    if not s:
+        raise HTTPException(status_code=400, detail="Path is empty.")
+    if len(s) > _PATH_MAX_LEN:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Path is too long (>{_PATH_MAX_LEN} chars).",
+        )
+    if not s.startswith("/"):
+        raise HTTPException(
+            status_code=400,
+            detail="Path must be absolute (start with '/').",
+        )
+    if not _PROXY_PATH_RE.match(s):
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                "Path contains disallowed characters. Use only letters, "
+                "digits, spaces, dots, dashes, underscores, parentheses, "
+                "and forward slashes."
+            ),
+        )
+    return s
+
+
+def _probe_proxy_mount_health() -> dict[str, Any]:
+    """Write + delete a hidden file under /proxy-data to confirm the bind
+    mount is real and writable. The settings UI uses this to detect "user
+    changed the path but never restarted" or "drive disconnected" states.
+    """
+    mount = _PROXY_MOUNT_IN_CONTAINER
+    info: dict[str, Any] = {
+        "mount_appears_healthy": False,
+        "exists": mount.exists(),
+        "writable": False,
+    }
+    if not mount.exists():
+        info["error"] = "Mount point /proxy-data does not exist in container."
+        return info
+
+    probe = mount / ".video-explorer-health-check"
+    try:
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        info["writable"] = True
+        info["mount_appears_healthy"] = True
+    except OSError as exc:
+        info["error"] = f"Cannot write to /proxy-data: {exc}"
+
+    try:
+        usage = shutil.disk_usage(mount)
+        info["free_bytes"] = int(usage.free)
+        info["total_bytes"] = int(usage.total)
+    except OSError as exc:
+        info["disk_usage_error"] = str(exc)
+
+    return info
+
+
+@router.get("/proxy-data-root")
+async def diag_get_proxy_data_root(
+    settings: Settings = Depends(_ensure_enabled),
+) -> dict[str, Any]:
+    """Surface what `PROXY_DATA_ROOT` is configured to on the host, what
+    the in-container mount looks like, and whether it's writable.
+
+    The Settings UI uses this to render the "Storage location" subsection
+    and to poll for a successful restart after the user changes the value.
+    """
+    env_file = _env_path()
+    env_value = _env_read_key(env_file, "PROXY_DATA_ROOT")
+    return {
+        "configured_path": env_value or None,
+        "env_file_present": env_file.exists(),
+        "effective_path_in_container": str(_PROXY_MOUNT_IN_CONTAINER),
+        "mount": _probe_proxy_mount_health(),
+        "host_data_root": str(settings.host_data_root) if settings.host_data_root else None,
+    }
+
+
+@router.patch("/proxy-data-root")
+async def diag_set_proxy_data_root(
+    payload: ProxyDataRootUpdate = Body(...),
+    _: Settings = Depends(_ensure_enabled),
+) -> dict[str, Any]:
+    """Rewrite `PROXY_DATA_ROOT` in the host's `.env` file.
+
+    The container can't restart its own compose stack, so this only
+    persists the new value — the user runs `docker compose up -d` to
+    apply it. Settings UI surfaces this requirement clearly.
+    """
+    env_file = _env_path()
+    if not env_file.exists():
+        raise HTTPException(
+            status_code=500,
+            detail=(
+                "Backend cannot find /app/.env. Ensure the docker-compose "
+                "backend service bind-mounts ./.env:/app/.env."
+            ),
+        )
+
+    if payload.path is None or payload.path.strip() == "":
+        # Clearing → reset to default (proxies live next to data_root).
+        # Write an empty value rather than deleting the line so the user
+        # can see what's happening when they look at .env later.
+        _env_write_key(env_file, "PROXY_DATA_ROOT", "")
+        log.info("proxy_data_root_cleared")
+        new_value: str | None = None
+    else:
+        validated = _validate_proxy_path(payload.path)
+        _env_write_key(env_file, "PROXY_DATA_ROOT", validated)
+        log.info("proxy_data_root_updated", path=validated)
+        new_value = validated
+
+    return {
+        "ok": True,
+        "configured_path": new_value,
+        "restart_required": True,
+        "restart_command": "docker compose up -d",
+    }
