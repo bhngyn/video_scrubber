@@ -1,9 +1,16 @@
-import { useEffect, useRef, useState } from "react";
-import { useOutletContext, useParams, useSearchParams } from "react-router-dom";
-import { Copy, RotateCcw } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useNavigate,
+  useOutletContext,
+  useParams,
+  useSearchParams,
+} from "react-router-dom";
+import { Copy, Crop, RotateCcw, X } from "lucide-react";
 
+import { HeaderPicker } from "@/components/HeaderPicker";
 import { Player } from "@/player/Player";
 import { Timeline } from "@/timeline/Timeline";
+import { CropSelector, type NormalizedBbox } from "@/components/CropSelector";
 import { MarkersPanel } from "@/components/MarkersPanel";
 import { MarkerEditPanel } from "@/components/MarkerEditPanel";
 import { MarkerToolbar } from "@/components/MarkerToolbar";
@@ -11,14 +18,17 @@ import { MatchSourceBanner } from "@/components/MatchSourceBanner";
 import { SceneMatchStrip } from "@/components/SceneMatchStrip";
 import { ShortcutHelp } from "@/components/ShortcutHelp";
 import { UnifiedSearchPanel } from "@/components/UnifiedSearchPanel";
+import { VisualSearchResults } from "@/components/VisualSearchResults";
 import {
   useCreateMarker,
   useDeleteMarker,
+  useIncidentVideos,
   useJobsLive,
   useMarkerCategories,
   useMarkers,
   useRegenerateProxy,
   useVideoJobs,
+  useVisualSearchFromFrameRegion,
 } from "@/lib/queries";
 import { api } from "@/lib/api";
 import { useQuery } from "@tanstack/react-query";
@@ -40,6 +50,8 @@ export default function MarkMode() {
   const { incident } = useOutletContext<WorkspaceContext>();
   const incidentId = incident.id;
   const { videoId = "" } = useParams<{ videoId: string }>();
+  const navigate = useNavigate();
+  const { data: allVideos = [] } = useIncidentVideos(incidentId);
 
   // Remember this video as the last touched in this incident, so the mode
   // strip's "Mark" button takes the user back here on a subsequent visit.
@@ -87,8 +99,72 @@ export default function MarkMode() {
   const [helpOpen, setHelpOpen] = useState(false);
   /** Frame at which the user invoked Shift+F to open the unified search panel. */
   const [searchFrame, setSearchFrame] = useState<number | null>(null);
+  /** Frame at which the user invoked `f` to draw a region for crop search. */
+  const [cropFrame, setCropFrame] = useState<number | null>(null);
   const [playerError, setPlayerError] = useState<MediaError | null>(null);
+  const playerWrapRef = useRef<HTMLDivElement>(null);
+  const [playerVideoRect, setPlayerVideoRect] = useState<{
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const timelineWrapRef = useRef<HTMLDivElement>(null);
+
+  // Region-search mutation: server extracts the crop, embeds, returns ranked hits.
+  const cropSearch = useVisualSearchFromFrameRegion();
+  const cropSearchRef = useRef(cropSearch);
+  cropSearchRef.current = cropSearch;
+  const onCropSearch = (bbox: NormalizedBbox | null) => {
+    if (cropFrame == null || !bbox) return;
+    cropSearch.mutate({
+      video_id: videoId,
+      frame: cropFrame,
+      bbox,
+      exclude_source_video: true,
+    });
+  };
+  const onCropOpen = () => {
+    // Pause first so the frame the user crops doesn't drift under them.
+    usePlayhead.getState().setPlaying(false);
+    setCropFrame(usePlayhead.getState().frame);
+    cropSearchRef.current.reset();
+  };
+  const onCropClose = () => {
+    setCropFrame(null);
+    cropSearchRef.current.reset();
+  };
+
+  // Track the rendered <video> element's bounding rect so the crop overlay
+  // sits exactly on top of it (the player letterboxes, so the wrapper alone
+  // would leak coordinates into the black bars). If the video hasn't decoded
+  // yet (or failed), fall back to the player's black container so the crop
+  // overlay still has a usable hitbox.
+  useLayoutEffect(() => {
+    if (cropFrame == null) return;
+    const wrap = playerWrapRef.current;
+    if (!wrap) return;
+    const videoEl = wrap.querySelector("video");
+    const fallbackEl = videoEl?.parentElement ?? wrap;
+    const measure = () => {
+      const wr = wrap.getBoundingClientRect();
+      const vr = videoEl?.getBoundingClientRect();
+      const useVideo = vr && vr.width > 16 && vr.height > 16;
+      const r = useVideo ? vr : fallbackEl.getBoundingClientRect();
+      setPlayerVideoRect({
+        left: r.left - wr.left,
+        top: r.top - wr.top,
+        width: r.width,
+        height: r.height,
+      });
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    if (videoEl) ro.observe(videoEl);
+    ro.observe(fallbackEl);
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [cropFrame]);
 
   // Force a re-encode of the proxy. Visible everywhere because the host
   // videotoolbox path has occasionally produced files the browser can't
@@ -310,12 +386,18 @@ export default function MarkMode() {
           return;
         }
         case "F": {
-          // Capital F (Shift+F) = "find this frame everywhere".
-          // Lowercase f is reserved for the eventual region-search opener.
+          // Shift+F = "find this frame everywhere" (full-frame phash + embedding).
           if (!e.shiftKey) return;
           e.preventDefault();
           const ph = usePlayhead.getState();
           setSearchFrame(ph.frame);
+          return;
+        }
+        case "f": {
+          // Lowercase f = "search a region of this frame" (drag-to-rectangle).
+          if (e.shiftKey) return;
+          e.preventDefault();
+          onCropOpen();
           return;
         }
         default:
@@ -365,9 +447,23 @@ export default function MarkMode() {
       <div className="border-b border-border px-3 py-1.5 bg-panel flex items-center gap-3 text-xs">
         <span className="text-ink-tertiary">{incident.case_number || "—"}</span>
         <span className="text-ink-tertiary">/</span>
-        <span className="font-medium" title={video.original_filename}>
-          {truncate(video.original_filename, 64)}
-        </span>
+        <HeaderPicker
+          current={{
+            id: video.id,
+            label: truncate(video.original_filename, 64),
+          }}
+          items={allVideos.map((v) => ({
+            id: v.id,
+            label: v.original_filename,
+            sublabel:
+              v.fps && v.width && v.height
+                ? `${formatFps(v.fps)} fps · ${v.width}×${v.height}`
+                : undefined,
+          }))}
+          onPick={(id) => navigate(`/incidents/${incidentId}/videos/${id}`)}
+          searchable
+          placeholder="Switch video…"
+        />
         <span className="text-ink-tertiary">·</span>
         <HashBadge hash={video.original_hash} />
         <span className="text-ink-tertiary">·</span>
@@ -381,6 +477,16 @@ export default function MarkMode() {
         <span className="text-ink-tertiary">·</span>
         <span className="font-mono text-ink-secondary">{video.codec ?? "—"}</span>
         <div className="flex-1" />
+        <button
+          type="button"
+          onClick={onCropOpen}
+          disabled={!proxyReady}
+          title="Draw a region on the current frame and find visually similar areas across this incident (f)"
+          className="inline-flex items-center gap-1 h-6 px-2 rounded border border-border text-ink-secondary hover:text-ink-primary hover:bg-page disabled:opacity-50 disabled:cursor-not-allowed"
+        >
+          <Crop size={11} />
+          Search a region
+        </button>
         <button
           type="button"
           onClick={onForceReencode}
@@ -485,7 +591,7 @@ export default function MarkMode() {
           {proxyReady && (
             <>
               <SceneMatchStrip incidentId={incident.id} videoId={video.id} />
-              <div className="relative">
+              <div className="relative" ref={playerWrapRef}>
                 <Player
                   incidentId={incident.id}
                   videoId={video.id}
@@ -493,6 +599,25 @@ export default function MarkMode() {
                   duration={video.duration_seconds}
                   onLoadError={setPlayerError}
                 />
+                {cropFrame != null && playerVideoRect && (
+                  <div
+                    className="absolute"
+                    style={{
+                      left: playerVideoRect.left,
+                      top: playerVideoRect.top,
+                      width: playerVideoRect.width,
+                      height: playerVideoRect.height,
+                    }}
+                  >
+                    <CropSelector
+                      width={playerVideoRect.width}
+                      height={playerVideoRect.height}
+                      onSearch={onCropSearch}
+                      onCancel={onCropClose}
+                      isSearching={cropSearch.isPending}
+                    />
+                  </div>
+                )}
                 {playerError && (
                   <div className="absolute inset-x-0 top-0 m-3 p-3 border border-status-failed rounded bg-panel/95 text-sm flex items-start gap-3 shadow-lg">
                     <div className="flex-1 min-w-0">
@@ -535,6 +660,12 @@ export default function MarkMode() {
                   frameCount={video.frame_count}
                   duration={video.duration_seconds}
                   markers={markers}
+                  thumbsJobStatus={
+                    jobs.find((j) => j.kind === "thumbs_1s")?.status
+                  }
+                  motionJobStatus={
+                    jobs.find((j) => j.kind === "motion")?.status
+                  }
                 />
               </div>
             </>
@@ -554,6 +685,35 @@ export default function MarkMode() {
             frame={searchFrame}
             onClose={() => setSearchFrame(null)}
           />
+        </div>
+      )}
+      {cropFrame != null && (cropSearch.isPending || cropSearch.data || cropSearch.error) && (
+        <div className="fixed top-12 right-0 bottom-0 w-[420px] z-30 border-l border-border bg-page shadow-2xl flex flex-col">
+          <header className="flex items-center justify-between px-3 py-2 border-b border-border">
+            <div className="flex items-center gap-2 text-prose-sm">
+              <Crop size={14} />
+              <span className="font-medium">Region search</span>
+              <span className="text-prose-xs text-ink-tertiary font-tabular">
+                (frame {cropFrame.toLocaleString()})
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onCropClose}
+              aria-label="Close region search"
+              className="text-ink-tertiary hover:text-ink-primary p-1 -m-1"
+            >
+              <X size={14} />
+            </button>
+          </header>
+          <div className="flex-1 min-h-0 overflow-y-auto">
+            <VisualSearchResults
+              results={cropSearch.data}
+              isLoading={cropSearch.isPending}
+              error={cropSearch.error instanceof Error ? cropSearch.error : null}
+              emptyHint="Try a larger region, a different frame, or lower the threshold."
+            />
+          </div>
         </div>
       )}
     </div>
