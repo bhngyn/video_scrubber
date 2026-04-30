@@ -1,5 +1,5 @@
 import { Link, useLocation } from "react-router-dom";
-import { Settings as SettingsIcon } from "lucide-react";
+import { Search as SearchIcon, Settings as SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { BackfillBanner } from "@/components/BackfillBanner";
@@ -36,6 +36,19 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
         <div className="flex items-center gap-3">
           {rightSlot}
           <QueueBadge />
+          <Link
+            to="/search"
+            title="Search by image"
+            aria-label="Search by image"
+            className={cn(
+              "p-1.5 rounded transition-colors",
+              location.pathname === "/search"
+                ? "text-ink-primary bg-card"
+                : "text-ink-tertiary hover:text-ink-primary hover:bg-card",
+            )}
+          >
+            <SearchIcon size={16} />
+          </Link>
           <Link
             to="/settings"
             title="Settings"
