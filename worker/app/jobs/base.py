@@ -15,7 +15,7 @@ from typing import Awaitable, Callable, IO
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import JobKind, ProcessingJob, Video
+from video_explorer_common.db.models import JobKind, ProcessingJob, Video
 
 
 @dataclass
@@ -45,7 +45,7 @@ class JobContext:
         Lets ffmpeg jobs publish per-frame progress to the UI without
         prematurely committing the main job's pending status changes.
         """
-        from sasha_common.db.session import session_factory
+        from video_explorer_common.db.session import session_factory
 
         sf = session_factory()
         async with sf() as s:

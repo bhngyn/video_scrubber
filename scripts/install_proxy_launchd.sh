@@ -6,7 +6,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 DATA_ROOT="${DATA_ROOT:-$REPO_ROOT/data}"
-PLIST_NAME="com.sasha.proxy-worker.plist"
+PLIST_NAME="com.video-explorer.proxy-worker.plist"
 TEMPLATE="$REPO_ROOT/scripts/$PLIST_NAME.template"
 DEST_DIR="$HOME/Library/LaunchAgents"
 DEST="$DEST_DIR/$PLIST_NAME"
@@ -24,8 +24,16 @@ fi
 mkdir -p "$DEST_DIR"
 mkdir -p "$DATA_ROOT/logs"
 
-# Unload the previous version (if any) before overwriting the plist.
-if launchctl list | grep -q "com.sasha.proxy-worker"; then
+# Unload the previous version (if any) before overwriting the plist. Also
+# clean up the legacy `com.sasha.proxy-worker` label so the rename doesn't
+# leave two daemons racing.
+LEGACY_DEST="$HOME/Library/LaunchAgents/com.sasha.proxy-worker.plist"
+if [[ -f "$LEGACY_DEST" ]]; then
+  echo "Removing legacy launchd job (com.sasha.proxy-worker)..."
+  launchctl unload "$LEGACY_DEST" 2>/dev/null || true
+  rm -f "$LEGACY_DEST"
+fi
+if launchctl list | grep -q "com.video-explorer.proxy-worker"; then
   echo "Unloading existing launchd job..."
   launchctl unload "$DEST" 2>/dev/null || true
 fi
@@ -49,7 +57,7 @@ Logs:
   $DATA_ROOT/logs/proxy-worker-host.err.log
 
 Inspect:
-  launchctl list | grep com.sasha.proxy-worker
+  launchctl list | grep com.video-explorer.proxy-worker
   tail -f "$DATA_ROOT/logs/proxy-worker-host.out.log"
 
 Reminder: set PROXY_MAX_CONCURRENCY=0 in .env and restart the worker

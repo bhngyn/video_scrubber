@@ -11,7 +11,7 @@ from pathlib import Path
 
 import pytest
 
-from sasha_common.config import get_settings
+from video_explorer_common.config import get_settings
 
 
 @pytest.fixture
@@ -43,7 +43,7 @@ def settings_default(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterato
 
 
 def test_proxy_path_default_mode(settings_default: Path) -> None:
-    from sasha_common.storage import derived_dir, proxy_path
+    from video_explorer_common.storage import derived_dir, proxy_path
 
     p = proxy_path("inc1", "vid1")
     assert p == derived_dir("inc1", "vid1") / "proxy.mp4"
@@ -51,7 +51,7 @@ def test_proxy_path_default_mode(settings_default: Path) -> None:
 
 
 def test_proxy_path_external_mode(settings_with_roots: tuple[Path, Path]) -> None:
-    from sasha_common.storage import derived_dir, proxy_path
+    from video_explorer_common.storage import derived_dir, proxy_path
 
     data, proxy = settings_with_roots
     p = proxy_path("inc1", "vid1")
@@ -63,7 +63,7 @@ def test_proxy_path_external_mode(settings_with_roots: tuple[Path, Path]) -> Non
 
 
 def test_public_url_for_default_mode(settings_default: Path) -> None:
-    from sasha_common.storage import (
+    from video_explorer_common.storage import (
         ensure_derived_layout,
         proxy_path,
         public_url_for,
@@ -76,7 +76,7 @@ def test_public_url_for_default_mode(settings_default: Path) -> None:
 
 
 def test_public_url_for_external_mode(settings_with_roots: tuple[Path, Path]) -> None:
-    from sasha_common.storage import (
+    from video_explorer_common.storage import (
         ensure_proxy_layout,
         proxy_path,
         public_url_for,
@@ -89,7 +89,7 @@ def test_public_url_for_external_mode(settings_with_roots: tuple[Path, Path]) ->
 
 
 def test_public_url_for_originals_returns_none(settings_default: Path) -> None:
-    from sasha_common.storage import ensure_incident_layout, originals_dir, public_url_for
+    from video_explorer_common.storage import ensure_incident_layout, originals_dir, public_url_for
 
     ensure_incident_layout("inc1")
     fake = originals_dir("inc1") / "evidence.mp4"
@@ -100,7 +100,7 @@ def test_public_url_for_originals_returns_none(settings_default: Path) -> None:
 def test_public_url_for_originals_blocked_in_external_mode(
     settings_with_roots: tuple[Path, Path],
 ) -> None:
-    from sasha_common.storage import ensure_incident_layout, originals_dir, public_url_for
+    from video_explorer_common.storage import ensure_incident_layout, originals_dir, public_url_for
 
     ensure_incident_layout("inc1")
     fake = originals_dir("inc1") / "evidence.mp4"
@@ -111,7 +111,7 @@ def test_public_url_for_originals_blocked_in_external_mode(
 
 
 def test_public_url_for_unrelated_path(settings_with_roots: tuple[Path, Path]) -> None:
-    from sasha_common.storage import public_url_for
+    from video_explorer_common.storage import public_url_for
 
     assert public_url_for(Path("/etc/hosts")) is None
 
@@ -119,7 +119,7 @@ def test_public_url_for_unrelated_path(settings_with_roots: tuple[Path, Path]) -
 def test_proxy_dir_separate_from_derived_dir(
     settings_with_roots: tuple[Path, Path],
 ) -> None:
-    from sasha_common.storage import derived_dir, proxy_dir
+    from video_explorer_common.storage import derived_dir, proxy_dir
 
     data, proxy = settings_with_roots
     d = derived_dir("inc1", "vid1")

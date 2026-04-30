@@ -11,7 +11,7 @@ import json
 from fractions import Fraction
 from pathlib import Path
 
-from sasha_common.db.models import JobKind
+from video_explorer_common.db.models import JobKind
 
 from .base import JobContext, register, stream_subprocess
 

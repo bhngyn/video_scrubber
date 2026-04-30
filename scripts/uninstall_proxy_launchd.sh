@@ -1,14 +1,21 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-DEST="$HOME/Library/LaunchAgents/com.sasha.proxy-worker.plist"
+NEW_DEST="$HOME/Library/LaunchAgents/com.video-explorer.proxy-worker.plist"
+LEGACY_DEST="$HOME/Library/LaunchAgents/com.sasha.proxy-worker.plist"
 
-if [[ -f "$DEST" ]]; then
-  launchctl unload "$DEST" 2>/dev/null || true
-  rm "$DEST"
-  echo "Removed $DEST"
-else
-  echo "Not installed: $DEST"
+removed=0
+for DEST in "$NEW_DEST" "$LEGACY_DEST"; do
+  if [[ -f "$DEST" ]]; then
+    launchctl unload "$DEST" 2>/dev/null || true
+    rm "$DEST"
+    echo "Removed $DEST"
+    removed=1
+  fi
+done
+
+if [[ $removed -eq 0 ]]; then
+  echo "Not installed: $NEW_DEST"
 fi
 
 cat <<EOF

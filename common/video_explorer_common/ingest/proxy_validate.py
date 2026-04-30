@@ -11,7 +11,7 @@ We catch this by counting decodable video packets after the encode finishes.
 Zero packets means the bitstream is unusable even though the container parsed
 cleanly. Stdlib-only so the host-side proxy worker
 (``scripts/proxy_worker_host.py``) can mirror the same call without taking on
-a sasha_common dependency.
+a video_explorer_common dependency.
 """
 from __future__ import annotations
 

@@ -14,10 +14,10 @@ import os
 import re
 import time
 
-from sasha_common.config import get_settings
-from sasha_common.db.models import JobKind
-from sasha_common.ingest.proxy_validate import validate_proxy_or_raise
-from sasha_common.storage import (
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.models import JobKind
+from video_explorer_common.ingest.proxy_validate import validate_proxy_or_raise
+from video_explorer_common.storage import (
     ensure_proxy_layout,
     proxy_path,
 )

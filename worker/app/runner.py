@@ -20,11 +20,11 @@ from pathlib import Path
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.config import get_settings
-from sasha_common.db.models import JobKind, JobStatus, ProcessingJob, Video
-from sasha_common.db.session import session_factory
-from sasha_common.log import bind_contextvars, clear_contextvars, get_logger
-from sasha_common.storage import job_log_path, proxy_path
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.models import JobKind, JobStatus, ProcessingJob, Video
+from video_explorer_common.db.session import session_factory
+from video_explorer_common.log import bind_contextvars, clear_contextvars, get_logger
+from video_explorer_common.storage import job_log_path, proxy_path
 
 from .jobs import base as jobs_base
 from .jobs import hash_job  # noqa: F401  (registers handler)

@@ -3,9 +3,9 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import Incident
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
+from video_explorer_common.db.models import Incident
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
 
 from app.schemas.scene_match import IncidentSceneMatches
 from app.services.scene_matches import (

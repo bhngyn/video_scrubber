@@ -21,7 +21,7 @@ from typing import Any
 
 import pytest
 
-from sasha_common.ingest.proxy_validate import (
+from video_explorer_common.ingest.proxy_validate import (
     ProxyValidationError,
     validate_proxy_or_raise,
 )
@@ -47,7 +47,7 @@ def test_zero_packet_proxy_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     failed".
     """
     monkeypatch.setattr(
-        "sasha_common.ingest.proxy_validate.subprocess.run",
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
         _fake_run(stdout="0\n"),
     )
     with pytest.raises(ProxyValidationError) as excinfo:
@@ -59,7 +59,7 @@ def test_zero_packet_proxy_raises(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_nonzero_packet_proxy_passes(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "sasha_common.ingest.proxy_validate.subprocess.run",
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
         _fake_run(stdout="4321\n"),
     )
     # Returns None on success; raising here would fail the test.
@@ -68,7 +68,7 @@ def test_nonzero_packet_proxy_passes(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def test_ffprobe_failure_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(
-        "sasha_common.ingest.proxy_validate.subprocess.run",
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
         _fake_run(returncode=1, stderr="moov atom not found\n"),
     )
     with pytest.raises(ProxyValidationError) as excinfo:
@@ -82,7 +82,7 @@ def test_ffprobe_empty_output_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     stream. Treat as a validation failure: a "proxy" with no video stream
     is just as broken as one with zero packets."""
     monkeypatch.setattr(
-        "sasha_common.ingest.proxy_validate.subprocess.run",
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
         _fake_run(stdout="", stderr=""),
     )
     with pytest.raises(ProxyValidationError) as excinfo:
@@ -95,7 +95,7 @@ def test_ffprobe_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         raise FileNotFoundError("[Errno 2] No such file or directory: 'ffprobe'")
 
     monkeypatch.setattr(
-        "sasha_common.ingest.proxy_validate.subprocess.run", _missing
+        "video_explorer_common.ingest.proxy_validate.subprocess.run", _missing
     )
     with pytest.raises(ProxyValidationError) as excinfo:
         validate_proxy_or_raise(Path("/tmp/whatever.mp4"))

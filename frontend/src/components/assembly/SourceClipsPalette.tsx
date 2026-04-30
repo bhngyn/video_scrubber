@@ -37,7 +37,7 @@ export type DragPayload =
       source_fps: number;
     };
 
-export const DRAG_MIME = "application/x-sasha-clip";
+export const DRAG_MIME = "application/x-video-explorer-clip";
 
 export function SourceClipsPalette({ videos }: Props) {
   const markersQueries = useQueries({

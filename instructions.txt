@@ -1,9 +1,9 @@
-Sasha — quick setup notes
+Video Explorer — quick setup notes
 =========================
 
 This file walks you through:
 
-  1. Where to put video files so Sasha can ingest them.
+  1. Where to put video files so Video Explorer can ingest them.
   2. How to enable the optional Apple Silicon proxy speedup
      ("hybrid host worker"), and how to back out if you change your mind.
 
@@ -12,12 +12,12 @@ the literal-step-by-step version. Every place you see lines starting with
 "$" they are commands you type into a Terminal window.
 
 Before you start, open Terminal (Applications → Utilities → Terminal, or
-press Cmd-Space and type "Terminal"). Then change into the Sasha project
+press Cmd-Space and type "Terminal"). Then change into the Video Explorer project
 folder. On this machine that's:
 
     $ cd /Users/brian/Documents/sasha
 
-If you've moved Sasha somewhere else, replace that path with wherever you
+If you've moved Video Explorer somewhere else, replace that path with wherever you
 keep it. From here on, every command in this file assumes you're in that
 folder.
 
@@ -33,14 +33,14 @@ OPTION A — Upload through the browser
   This is the simplest option. Use it for clips that aren't already on
   disk in a convenient place, or when you're just trying things out.
 
-  Step 1.  Make sure Sasha is running. From the project folder:
+  Step 1.  Make sure Video Explorer is running. From the project folder:
 
                $ docker compose up -d
 
            (The "-d" runs it in the background. If it's already running,
            this is a no-op.)
 
-  Step 2.  Open Sasha in your browser:
+  Step 2.  Open Video Explorer in your browser:
 
                http://localhost:666
 
@@ -55,7 +55,7 @@ OPTION A — Upload through the browser
            onto it, or click the "Browse" button and pick the file.
 
   Step 5.  The progress will show "Uploading…" while the file copies
-           into Sasha's data directory. After the upload finishes, the
+           into Video Explorer's data directory. After the upload finishes, the
            ingest pipeline starts on its own — hash, then probe, then
            proxy, then waveforms / thumbnails / motion analysis. The
            video appears in the "Videos in this incident" list with a
@@ -69,7 +69,7 @@ OPTION B — Drop the file in a watched folder, then "Register" in the UI
   it through the browser. This route doesn't copy the file — it
   hardlinks it.
 
-  Step 1.  Find out which folder Sasha watches. Open .env in a text
+  Step 1.  Find out which folder Video Explorer watches. Open .env in a text
            editor — the simplest way is to let macOS open it in TextEdit:
 
                $ open -e .env
@@ -79,7 +79,7 @@ OPTION B — Drop the file in a watched folder, then "Register" in the UI
 
                TEST_VIDEOS_DIR="/Users/brian/Documents/sasha/test videos"
 
-           That's the folder Sasha is watching. You can change it to any
+           That's the folder Video Explorer is watching. You can change it to any
            folder on your Mac if you want — just save the file and then
            recreate the worker container so it picks up the new path:
 
@@ -94,7 +94,7 @@ OPTION B — Drop the file in a watched folder, then "Register" in the UI
            Close TextEdit when you're done.
 
   Step 2.  Copy or move your video file into that folder. Subfolders
-           inside it are fine; Sasha walks the whole tree. For example:
+           inside it are fine; Video Explorer walks the whole tree. For example:
 
                $ cp ~/Downloads/bodycam_2024-12-01.mp4 \
                     "/Users/brian/Documents/sasha/test videos/"
@@ -104,7 +104,7 @@ OPTION B — Drop the file in a watched folder, then "Register" in the UI
 
   Step 3.  Open the incident page in your browser as in Option A. Below
            the upload box you'll see a panel labeled "From /test-videos".
-           It lists every file Sasha sees in the watched folder, with a
+           It lists every file Video Explorer sees in the watched folder, with a
            small "Register" button on the right of each row.
 
   Step 4.  Click "Register" next to the file you just dropped in. The
@@ -120,7 +120,7 @@ WHAT NOT TO DO
   won't get a database row, won't be hashed, and won't appear anywhere
   in the UI. Always go through one of the two options above.
 
-  Originals are evidence. Sasha never modifies, renames, or moves them
+  Originals are evidence. Video Explorer never modifies, renames, or moves them
   after ingest. Hashing happens before anything else, and if hashing
   fails the file is rejected. This is intentional.
 
@@ -130,7 +130,7 @@ WHAT NOT TO DO
 
 WHAT THIS IS, IN PLAIN ENGLISH
 
-  When Sasha ingests a video, the slowest single step is generating
+  When Video Explorer ingests a video, the slowest single step is generating
   the "proxy" — the H.264 file the player streams when you scrub
   through the timeline. By default that work happens inside Docker,
   using the CPU. On an M-series Mac there's a much faster path through
@@ -148,7 +148,7 @@ WHAT THIS IS, IN PLAIN ENGLISH
   clip, that's roughly the difference between waiting two minutes and
   waiting fifteen seconds.
 
-  This setup is OPTIONAL. If you skip the rest of this section, Sasha
+  This setup is OPTIONAL. If you skip the rest of this section, Video Explorer
   works fine; proxy generation just stays inside Docker. Don't enable
   it unless you're on an Apple Silicon Mac (M1/M2/M3/M4) and want the
   speedup.
@@ -218,9 +218,9 @@ SETUP — STEP BY STEP
 
            You should see output like:
 
-               Container sasha-worker  Recreated
-               Container sasha-worker  Starting
-               Container sasha-worker  Started
+               Container video-explorer-worker  Recreated
+               Container video-explorer-worker  Starting
+               Container video-explorer-worker  Started
 
            The word "Recreated" is the signal that the container was
            rebuilt with new config. If you instead see "Running" with
@@ -255,7 +255,7 @@ SETUP — STEP BY STEP
                [host-proxy] vt_quality=60
                [host-proxy] idle, waiting for proxy jobs
 
-           Leave that terminal window open while you use Sasha. When
+           Leave that terminal window open while you use Video Explorer. When
            you ingest a video, you'll see lines like:
 
                [host-proxy] job 17: video=abc-123 src=/data/...
@@ -272,7 +272,7 @@ SETUP — STEP BY STEP
                $ make install-proxy-launchd
 
            The script installs a small file under
-           ~/Library/LaunchAgents/com.sasha.proxy-worker.plist and
+           ~/Library/LaunchAgents/com.video-explorer.proxy-worker.plist and
            starts the worker immediately. There's no terminal window
            for it — it runs invisibly in the background. macOS will
            also start it automatically every time you log in, and
@@ -289,7 +289,7 @@ SETUP — STEP BY STEP
 
            To check that it's running:
 
-               $ launchctl list | grep com.sasha.proxy-worker
+               $ launchctl list | grep com.video-explorer.proxy-worker
 
            You should see a single line — the first column is the
            process ID, the second is the last exit code (0 means
@@ -325,7 +325,7 @@ VERIFY IT'S ACTUALLY WORKING
 
   The two things to look for: "worker=host/..." (not the Docker
   hostname) and "encoder=h264_videotoolbox". If you see those, the
-  speedup is active. If instead the header says "worker=sasha-worker/..."
+  speedup is active. If instead the header says "worker=video-explorer-worker/..."
   and there's no "encoder=" line, the Docker worker grabbed the job —
   which usually means PROXY_MAX_CONCURRENCY=0 isn't set or the worker
   container wasn't restarted (re-do steps 3 and 4).

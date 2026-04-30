@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"/>
-<title>Sasha — User Guide</title>
+<title>Video Explorer — User Guide</title>
 <link rel="stylesheet" href="style.css"/>
 </head>
 <body>
@@ -11,7 +11,7 @@
                             COVER
      ============================================================ -->
 <section class="cover">
-    <img class="mark" src="figures/00-cover-mark.svg" alt="Sasha"/>
+    <img class="mark" src="figures/00-cover-mark.svg" alt="Video Explorer"/>
     <h1>User Guide</h1>
     <div class="subtitle">A walk-through for investigators — every feature, every shortcut.</div>
     <div class="meta">
@@ -27,7 +27,7 @@
 <section class="toc">
     <h2>Contents</h2>
     <ol>
-        <li><span class="num">1</span><a href="#ch1">What Sasha is, and the rules it never breaks</a></li>
+        <li><span class="num">1</span><a href="#ch1">What Video Explorer is, and the rules it never breaks</a></li>
         <li><span class="num">2</span><a href="#ch2">First-time setup</a></li>
         <li><span class="num">3</span><a href="#ch3">Incidents — your case folders</a></li>
         <li><span class="num">4</span><a href="#ch4">Ingest — getting footage in</a></li>
@@ -49,20 +49,20 @@
 <!-- ============================================================
                             CHAPTER 1
      ============================================================ -->
-<section class="chapter" id="ch1" data-title="What Sasha is">
-    <h1 class="chapter-title"><span class="num">Chapter 1</span>What Sasha is</h1>
-    <p class="lede">Sasha is a self-hosted tool for working with the video that comes in during an
+<section class="chapter" id="ch1" data-title="What Video Explorer is">
+    <h1 class="chapter-title"><span class="num">Chapter 1</span>What Video Explorer is</h1>
+    <p class="lede">Video Explorer is a self-hosted tool for working with the video that comes in during an
     investigation. You ingest footage, explore it with NLE-style controls, mark what
     matters, and hand the result to Premiere as an XML cut.</p>
 
     <h2>The mental model</h2>
-    <p>Every piece of work in Sasha lives inside an <strong>incident</strong> — your case folder.
+    <p>Every piece of work in Video Explorer lives inside an <strong>incident</strong> — your case folder.
     An incident holds one or more <strong>videos</strong>, the <strong>markers</strong> you drop on them, optional
     <strong>sync groups</strong> that align angles to a shared timeline, and optional
     <strong>assemblies</strong> that arrange clips into a cut. When you're ready, an incident exports
     as a Premiere XML that points at the original files on your disk.</p>
 
-    <p>Behind the scenes Sasha keeps a strict separation between <em>originals</em> — the source
+    <p>Behind the scenes Video Explorer keeps a strict separation between <em>originals</em> — the source
     files you ingested — and <em>derived assets</em> like proxies, waveforms, thumbnails, and
     motion data. Derived assets are disposable and regenerated on demand. Originals are
     evidence.</p>
@@ -70,12 +70,12 @@
     <figure class="full">
         <img src="figures/01-storage-tree.svg" alt="Storage layout"/>
         <figcaption><span class="fignum">Fig 1.1</span>
-            Sasha's data directory. Everything in <code>originals/</code> is treated as evidence
+            Video Explorer's data directory. Everything in <code>originals/</code> is treated as evidence
             and never written. Everything in <code>derived/</code> is regenerable.</figcaption>
     </figure>
 
-    <h2>The rules Sasha enforces</h2>
-    <p>You don't need to memorize this list — it's how Sasha is built — but knowing it
+    <h2>The rules Video Explorer enforces</h2>
+    <p>You don't need to memorize this list — it's how Video Explorer is built — but knowing it
     helps you trust what's happening to your evidence.</p>
 
     <div class="callout rule">
@@ -102,8 +102,8 @@
 
     <h2>What you need installed</h2>
     <ul>
-        <li><strong>Docker Desktop</strong> — runs the four containers Sasha is built from.</li>
-        <li><strong>A folder of source videos</strong> — anywhere on disk. You'll point Sasha at it.</li>
+        <li><strong>Docker Desktop</strong> — runs the four containers Video Explorer is built from.</li>
+        <li><strong>A folder of source videos</strong> — anywhere on disk. You'll point Video Explorer at it.</li>
     </ul>
     <p>That's it. There's no separate database server, no cloud account, no signing key.</p>
 
@@ -113,15 +113,15 @@
     <table>
         <thead><tr><th style="width:35%">Variable</th><th>What it points at</th></tr></thead>
         <tbody>
-            <tr><td><code>TEST_VIDEOS_DIR</code></td><td>The folder on your Mac that holds your source videos. Sasha bind-mounts it read-only into the worker container so you can register clips without uploading them through the browser.</td></tr>
-            <tr><td><code>HOST_DATA_ROOT</code></td><td>The absolute path of <code>./data</code> in the project. This is the host-side path Sasha writes into Premiere XML so Premiere can find your originals when it opens the file.</td></tr>
+            <tr><td><code>TEST_VIDEOS_DIR</code></td><td>The folder on your Mac that holds your source videos. Video Explorer bind-mounts it read-only into the worker container so you can register clips without uploading them through the browser.</td></tr>
+            <tr><td><code>HOST_DATA_ROOT</code></td><td>The absolute path of <code>./data</code> in the project. This is the host-side path Video Explorer writes into Premiere XML so Premiere can find your originals when it opens the file.</td></tr>
         </tbody>
     </table>
 
     <h2>Start it</h2>
-    <pre><code>cd /path/to/sasha
+    <pre><code>cd /path/to/video-explorer
 docker compose up --build</code></pre>
-    <p>Sasha is now reachable at <code>http://localhost:666</code>. The first time, the build downloads
+    <p>Video Explorer is now reachable at <code>http://localhost:666</code>. The first time, the build downloads
     base images and may take a few minutes; subsequent starts are quick.</p>
 
     <figure class="full">
@@ -144,7 +144,7 @@ docker compose up --build</code></pre>
 <section class="chapter" id="ch3" data-title="Incidents">
     <h1 class="chapter-title"><span class="num">Chapter 3</span>Incidents — your case folders</h1>
     <p class="lede">An incident groups everything related to one investigation. Most of your time in
-    Sasha happens inside one.</p>
+    Video Explorer happens inside one.</p>
 
     <h2>Creating an incident</h2>
     <p>From the home page, click <strong>+ New Incident</strong>. Give it a name (free-form), an optional
@@ -178,14 +178,14 @@ docker compose up --build</code></pre>
     </ul>
 
     <p>The incident's notes field at the bottom of the page is autosaved as you type. There's
-    no manual save anywhere in Sasha.</p>
+    no manual save anywhere in Video Explorer.</p>
 
     <div class="callout">
         <strong>About deletion</strong>
         Deleting an incident from this page removes its database rows and derived assets.
         It does <strong>not</strong> touch any file in your <code>TEST_VIDEOS_DIR</code> — your originals are
         untouched. Anything you uploaded through the browser, however, lives only inside
-        Sasha and will be deleted with the incident.
+        Video Explorer and will be deleted with the incident.
     </div>
 </section>
 
@@ -199,17 +199,17 @@ docker compose up --build</code></pre>
 
     <h2>Upload through the browser</h2>
     <p>On an incident page, expand the <em>Ingest</em> section in the right rail and drop a file
-    on the dashed area, or click <em>Browse</em>. Multiple files at once are fine. Sasha reads
+    on the dashed area, or click <em>Browse</em>. Multiple files at once are fine. Video Explorer reads
     each file once on ingest to compute its hash, then leaves it alone.</p>
 
     <h2>Pick from <code>TEST_VIDEOS_DIR</code></h2>
-    <p>The same panel has a <em>Browse</em> button that opens a folder tree of everything Sasha
+    <p>The same panel has a <em>Browse</em> button that opens a folder tree of everything Video Explorer
     can see in your <code>TEST_VIDEOS_DIR</code>. Tick the videos you want and click <em>Register
-    selected</em>. This route is faster than upload because Sasha hardlinks rather than copies
+    selected</em>. This route is faster than upload because Video Explorer hardlinks rather than copies
     — there's no second copy on disk.</p>
 
     <h2>What happens next</h2>
-    <p>When a video is registered, Sasha enqueues a sequence of nine ingest jobs. They run
+    <p>When a video is registered, Video Explorer enqueues a sequence of nine ingest jobs. They run
     in order; earlier jobs unlock UI features and later jobs add resolution to the
     timeline.</p>
 
@@ -298,7 +298,7 @@ docker compose up --build</code></pre>
     </figure>
 
     <h2>Tier swap</h2>
-    <p>Thumbnails and waveforms have multiple resolutions ingested. As you zoom in, Sasha
+    <p>Thumbnails and waveforms have multiple resolutions ingested. As you zoom in, Video Explorer
     automatically swaps to a finer tier — 1-second thumbs become 5-frame thumbs; 1-second
     waveform peaks become 100ms peaks, then 10ms peaks. You don't toggle this manually;
     it just happens, and is flicker-free because the next-finer tier is preloaded.</p>
@@ -325,7 +325,7 @@ docker compose up --build</code></pre>
      ============================================================ -->
 <section class="chapter" id="ch6" data-title="Markers">
     <h1 class="chapter-title"><span class="num">Chapter 6</span>Markers — points and segments</h1>
-    <p class="lede">Markers are the unit of investigation work in Sasha. They survive into the Premiere
+    <p class="lede">Markers are the unit of investigation work in Video Explorer. They survive into the Premiere
     export and into reports.</p>
 
     <h2>Two kinds</h2>
@@ -464,7 +464,7 @@ docker compose up --build</code></pre>
     <ol>
         <li><strong>Snap by markers.</strong> Drop a marker on each lane at the same real-world moment
         (e.g. the audible clap, the same flash). Then click one marker on the leader,
-        click the matching marker on a follower, and Sasha computes the offset.</li>
+        click the matching marker on a follower, and Video Explorer computes the offset.</li>
         <li><strong>Nudge.</strong> Select a follower lane and use arrow keys to nudge the offset by 1
         frame, 10 frames (with <kbd>Shift</kbd>), or a full second (with <kbd>Alt</kbd>).</li>
     </ol>
@@ -480,7 +480,7 @@ docker compose up --build</code></pre>
      ============================================================ -->
 <section class="chapter" id="ch9" data-title="Scene matching and moments">
     <h1 class="chapter-title"><span class="num">Chapter 9</span>Scene matching and moments</h1>
-    <p class="lede">When ingest is done, Sasha computes a <em>perceptual hash</em> per frame across every
+    <p class="lede">When ingest is done, Video Explorer computes a <em>perceptual hash</em> per frame across every
     video in an incident. Frames that look the same get the same hash — that's how it
     knows to cluster them.</p>
 
@@ -524,7 +524,7 @@ docker compose up --build</code></pre>
      ============================================================ -->
 <section class="chapter" id="ch10" data-title="Assemblies">
     <h1 class="chapter-title"><span class="num">Chapter 10</span>Assemblies — building a cut</h1>
-    <p class="lede">When you're ready to hand a cut to Premiere, you can build it inside Sasha first.
+    <p class="lede">When you're ready to hand a cut to Premiere, you can build it inside Video Explorer first.
     An <em>assembly</em> is a multi-track timeline of clips drawn from the incident's videos.</p>
 
     <figure class="full bordered">
@@ -567,7 +567,7 @@ docker compose up --build</code></pre>
     on import per its normal rules.</p>
 
     <h2>Overlap is enforced</h2>
-    <p>You can't drop two clips that occupy the same range on the same track. Sasha rejects
+    <p>You can't drop two clips that occupy the same range on the same track. Video Explorer rejects
     overlap on the server side. To stack two clips at the same time, put them on different
     tracks — V1 plays over V0.</p>
 </section>
@@ -606,7 +606,7 @@ docker compose up --build</code></pre>
 
     <h2>Where the file points</h2>
     <p>The XML's <code>&lt;pathurl&gt;</code> elements reference your <strong>originals</strong> — not the proxies.
-    That means Premiere needs to be able to read those files. Sasha rewrites the
+    That means Premiere needs to be able to read those files. Video Explorer rewrites the
     container-internal path (<code>/data/...</code>) to your host path using <code>HOST_DATA_ROOT</code> from
     your <code>.env</code>, so Premiere sees a path that resolves on your Mac.</p>
 
@@ -642,7 +642,7 @@ docker compose up --build</code></pre>
     their colors, reorder them, or add new ones.</p>
 
     <p>Editing a color updates every existing marker that uses that category. There's no
-    confirmation prompt — Sasha trusts you. If you rename "Red" to "Subject" and pick a
+    confirmation prompt — Video Explorer trusts you. If you rename "Red" to "Subject" and pick a
     new shade, every red marker in every incident updates.</p>
 
     <h2>Storage</h2>
@@ -651,7 +651,7 @@ docker compose up --build</code></pre>
     are not touched (rule #1).</p>
 
     <p>When would you do that? If you've finished delivering an incident and you're tight
-    on disk, you can free the proxy bytes. Sasha will regenerate them next time you open
+    on disk, you can free the proxy bytes. Video Explorer will regenerate them next time you open
     a video — but it's not free; expect to wait while ffmpeg re-encodes.</p>
 </section>
 
@@ -737,7 +737,7 @@ docker compose up -d worker</code></pre>
     <p class="lede">When something goes wrong, here's the order to look.</p>
 
     <h2>The diagnostic API</h2>
-    <p>Sasha ships a built-in diagnostic API at <code>/api/_diag/</code>. It's enabled by default
+    <p>Video Explorer ships a built-in diagnostic API at <code>/api/_diag/</code>. It's enabled by default
     (<code>ENABLE_DIAGNOSTICS=1</code>). Some calls worth knowing:</p>
 
     <pre><code># Health check — DB, ffmpeg, paths, job counts
@@ -770,7 +770,7 @@ curl http://localhost:666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></p
     <code>TEST_VIDEOS_DIR</code>, or genuinely corrupt. Check the job's error via the diag API.</p>
 
     <h3>The proxy job fails on a VFR file</h3>
-    <p>Some body cameras produce variable-frame-rate output. Sasha forces CFR via
+    <p>Some body cameras produce variable-frame-rate output. Video Explorer forces CFR via
     <code>-vsync cfr</code> already, but truly broken inputs may still fail. The job's ffmpeg
     stderr will tell you what it tripped on.</p>
 
@@ -781,7 +781,7 @@ curl http://localhost:666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></p
 
     <h3>The frontend looks frozen mid-scrub</h3>
     <p>The timeline is WebGL. If it stops painting, your tab probably went into the
-    background — Sasha pauses the renderer to save battery. Switch back to it.</p>
+    background — Video Explorer pauses the renderer to save battery. Switch back to it.</p>
 
     <h3>Disk fills up</h3>
     <p>Proxies are the largest derived asset. Settings → Storage → "Nuke all proxies"
@@ -803,9 +803,9 @@ curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
     <p class="lede">One page. Hand to a colleague. Pin near the workstation.</p>
 
     <div class="rules-card">
-        <h3>What Sasha guarantees</h3>
+        <h3>What Video Explorer guarantees</h3>
         <ol>
-            <li><strong>Originals are never modified.</strong> Sasha never writes to, re-encodes, renames, or
+            <li><strong>Originals are never modified.</strong> Video Explorer never writes to, re-encodes, renames, or
             moves files in <code>data/incidents/*/originals/</code>. All processing reads from
             originals and writes only into <code>derived/&lt;video_id&gt;/</code>.</li>
 

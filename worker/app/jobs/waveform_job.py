@@ -2,7 +2,7 @@
 
 ffmpeg pipes mono int16 PCM at 48kHz to our stdout reader; we reduce in fixed
 buckets and write the binary format documented in
-:mod:`sasha_common.ingest.waveform`.
+:mod:`video_explorer_common.ingest.waveform`.
 
 A single job per tier so they can run independently — the timeline starts to
 populate after the coarse 1s tier, finer tiers light up later.
@@ -13,13 +13,13 @@ import asyncio
 import struct
 from pathlib import Path
 
-from sasha_common.db.models import JobKind
-from sasha_common.ingest.waveform import (
+from video_explorer_common.db.models import JobKind
+from video_explorer_common.ingest.waveform import (
     HEADER_LEN,
     PAIR_FMT,
     write_header,
 )
-from sasha_common.storage import (
+from video_explorer_common.storage import (
     ensure_derived_layout,
     waveform_path,
 )

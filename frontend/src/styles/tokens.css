@@ -1,4 +1,4 @@
-/* Sasha design tokens. Most styling goes through Tailwind classes; this file
+/* Video Explorer design tokens. Most styling goes through Tailwind classes; this file
    captures values that are awkward to express in tailwind.config.js (raw
    shadows, gradients, scrollbar styling) and global resets. */
 

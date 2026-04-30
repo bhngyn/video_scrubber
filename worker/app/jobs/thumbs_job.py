@@ -15,8 +15,8 @@ import json
 import math
 from pathlib import Path
 
-from sasha_common.db.models import JobKind
-from sasha_common.storage import (
+from video_explorer_common.db.models import JobKind
+from video_explorer_common.storage import (
     ensure_derived_layout,
     thumbs_manifest_path,
     thumbs_sprite_path,

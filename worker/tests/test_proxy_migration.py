@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from sasha_common.config import get_settings
+from video_explorer_common.config import get_settings
 
 
 @pytest.fixture

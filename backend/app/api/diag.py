@@ -19,8 +19,8 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import delete, func, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.config import Settings, get_settings
-from sasha_common.db.models import (
+from video_explorer_common.config import Settings, get_settings
+from video_explorer_common.db.models import (
     Incident,
     JobKind,
     JobStatus,
@@ -30,9 +30,9 @@ from sasha_common.db.models import (
     SyncMember,
     Video,
 )
-from sasha_common.db.session import async_session
-from sasha_common.log import get_logger
-from sasha_common.storage import (
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import get_logger
+from video_explorer_common.storage import (
     derived_dir,
     job_log_path,
     motion_path,

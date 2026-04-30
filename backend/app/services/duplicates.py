@@ -14,7 +14,7 @@ from collections import defaultdict
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import Video
+from video_explorer_common.db.models import Video
 
 from app.schemas.duplicates import DuplicateGroup, IncidentDuplicates
 from app.schemas.video import VideoRead

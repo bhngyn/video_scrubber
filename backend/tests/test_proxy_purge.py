@@ -15,8 +15,8 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from sasha_common.config import get_settings
-from sasha_common.db.models import (
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.models import (
     Incident,
     JobKind,
     JobStatus,
@@ -24,7 +24,7 @@ from sasha_common.db.models import (
     Video,
     new_id,
 )
-from sasha_common.db.session import async_session as real_async_session
+from video_explorer_common.db.session import async_session as real_async_session
 
 
 @pytest.fixture
@@ -67,7 +67,7 @@ async def world(
 ) -> dict[str, object]:
     """Two incidents, three videos, three proxy jobs in 'ready', proxy files
     on disk with distinct sizes, plus a non-proxy job that must survive."""
-    from sasha_common.storage import ensure_derived_layout, proxy_path
+    from video_explorer_common.storage import ensure_derived_layout, proxy_path
 
     now = datetime.now(timezone.utc)
     inc_a = Incident(id=new_id(), name="Alpha", created_at=now)
@@ -151,7 +151,7 @@ async def test_nuke_removes_every_proxy_file_and_job_row(
     world: dict[str, object],
     sessionmaker_: async_sessionmaker[AsyncSession],
 ) -> None:
-    from sasha_common.storage import proxy_path
+    from video_explorer_common.storage import proxy_path
     from sqlalchemy import select
 
     sizes = world["sizes"]  # type: ignore[index]
@@ -192,7 +192,7 @@ async def test_nuke_does_not_touch_originals_or_other_derived(
     world: dict[str, object],
     tmp_data_root: Path,
 ) -> None:
-    from sasha_common.storage import (
+    from video_explorer_common.storage import (
         ensure_derived_layout,
         ensure_incident_layout,
         originals_dir,
@@ -221,7 +221,7 @@ async def test_nuke_does_not_touch_originals_or_other_derived(
 async def test_nuke_removes_orphaned_partial_files(
     diag_client: AsyncClient, world: dict[str, object]
 ) -> None:
-    from sasha_common.storage import proxy_path
+    from video_explorer_common.storage import proxy_path
 
     v1 = world["v1"]  # type: ignore[index]
     inc_a = world["inc_a"]  # type: ignore[index]

@@ -14,11 +14,11 @@ from fastapi import (
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.config import Settings, get_settings
-from sasha_common.db.models import Incident, ProcessingJob, Video
-from sasha_common.db.session import async_session
-from sasha_common.log import bind_contextvars, get_logger
-from sasha_common.storage import (
+from video_explorer_common.config import Settings, get_settings
+from video_explorer_common.db.models import Incident, ProcessingJob, Video
+from video_explorer_common.db.session import async_session
+from video_explorer_common.log import bind_contextvars, get_logger
+from video_explorer_common.storage import (
     ensure_incident_layout,
     originals_dir,
     sanitize_original_filename,
@@ -218,7 +218,7 @@ async def delete_video(
 ) -> None:
     import shutil
 
-    from sasha_common.storage import derived_dir, proxy_dir, proxy_path
+    from video_explorer_common.storage import derived_dir, proxy_dir, proxy_path
 
     video = await session.get(Video, video_id)
     if video is None:

@@ -24,7 +24,7 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
               onHome ? "text-ink-primary" : "text-ink-secondary hover:text-ink-primary"
             )}
           >
-            Sasha
+            Video Explorer
           </Link>
           <span className="text-xs text-ink-tertiary tracking-wider uppercase">
             video investigation

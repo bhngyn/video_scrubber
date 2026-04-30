@@ -3,7 +3,7 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.sasha.proxy-worker</string>
+    <string>com.video-explorer.proxy-worker</string>
 
     <key>ProgramArguments</key>
     <array>

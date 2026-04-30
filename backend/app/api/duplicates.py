@@ -3,8 +3,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from sasha_common.db.models import Incident
-from sasha_common.db.session import async_session
+from video_explorer_common.db.models import Incident
+from video_explorer_common.db.session import async_session
 
 from app.schemas.duplicates import IncidentDuplicates
 from app.services.duplicates import find_incident_duplicates

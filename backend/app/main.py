@@ -1,13 +1,13 @@
-"""Sasha backend — FastAPI app entry."""
+"""Video Explorer backend — FastAPI app entry."""
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
-from sasha_common.config import get_settings
-from sasha_common.db.session import get_engine
-from sasha_common.log import configure_logging, get_logger
+from video_explorer_common.config import get_settings
+from video_explorer_common.db.session import get_engine
+from video_explorer_common.log import configure_logging, get_logger
 
 from app.api.assemblies import router as assemblies_router
 from app.api.diag import router as diag_router
@@ -56,7 +56,7 @@ async def lifespan(app: FastAPI):
 
 def create_app() -> FastAPI:
     app = FastAPI(
-        title="Sasha",
+        title="Video Explorer",
         version="0.1.0",
         lifespan=lifespan,
     )

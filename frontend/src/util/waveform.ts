@@ -1,6 +1,6 @@
 /**
- * Sasha waveform binary parser. Mirrors the Python writer at
- * common/sasha_common/ingest/waveform.py — keep them in lockstep.
+ * Video Explorer waveform binary parser. Mirrors the Python writer at
+ * common/video_explorer_common/ingest/waveform.py — keep them in lockstep.
  *
  * Layout (LE, 18-byte header):
  *   magic           4 bytes   "SWAV"
