@@ -16,6 +16,7 @@ from app.api.export import router as export_router
 from app.api.health import router as health_router
 from app.api.host_proxy import router as host_proxy_router
 from app.api.host_vision import router as host_vision_router
+from app.api.identities import router as identities_router
 from app.api.incidents import router as incidents_router
 from app.api.jobs_global_stream import router as jobs_global_stream_router
 from app.api.jobs_stream import router as jobs_stream_router
@@ -73,6 +74,7 @@ def create_app() -> FastAPI:
     app.include_router(host_proxy_router, prefix="/api")
     app.include_router(host_vision_router, prefix="/api")
     app.include_router(incidents_router, prefix="/api")
+    app.include_router(identities_router, prefix="/api")
     app.include_router(videos_router, prefix="/api")
     app.include_router(jobs_stream_router, prefix="/api")
     app.include_router(jobs_global_stream_router, prefix="/api")

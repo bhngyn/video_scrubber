@@ -27,6 +27,7 @@ import {
   MapPin,
   Sparkles,
   Trash2,
+  Users,
   Video as VideoIcon,
 } from "lucide-react";
 
@@ -38,6 +39,7 @@ import { Modal } from "@/components/Modal";
 import { MasterTimeline } from "@/components/caseboard/MasterTimeline";
 import { MomentsList } from "@/components/caseboard/MomentsList";
 import { AllMarkersTable } from "@/components/caseboard/AllMarkersTable";
+import { PeopleAndThingsTab } from "@/components/caseboard/PeopleAndThingsTab";
 import { MarkerInspector } from "@/components/caseboard/MarkerInspector";
 import { MomentInspector } from "@/components/caseboard/MomentInspector";
 import { VideoInspector } from "@/components/caseboard/VideoInspector";
@@ -251,6 +253,11 @@ export default function CaseBoard() {
             )}
             {tab === "moments" && <MomentsList incidentId={incident.id} />}
             {tab === "markers" && <AllMarkersTable incidentId={incident.id} />}
+            {tab === "people" && (
+              <div className="h-full flex flex-col min-h-0">
+                <PeopleAndThingsTab incidentId={incident.id} />
+              </div>
+            )}
           </div>
 
           <button
@@ -367,6 +374,7 @@ interface Counts {
   markers: number;
   moments: number;
   assemblies: number;
+  people?: number;
 }
 
 function CountBar({
@@ -440,6 +448,7 @@ function Tabs({
     { key: "timeline", label: "Timeline", count: counts.videos, Icon: Clock },
     { key: "moments", label: "Moments", count: counts.moments, Icon: Sparkles },
     { key: "markers", label: "Markers", count: counts.markers, Icon: MapPin },
+    { key: "people", label: "People & Things", count: counts.people ?? 0, Icon: Users },
   ];
   return (
     <div className="mt-4 flex items-center gap-1 border-b border-border" role="tablist">

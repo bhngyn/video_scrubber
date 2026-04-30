@@ -336,6 +336,87 @@ class VideoDetection(Base):
     embedding: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
 
 
+class Identity(Base):
+    """User-curated identity (a person, a vehicle, an object) within an incident.
+
+    The fuzzy-detection problem (police uniforms = visually similar but
+    distinct people) means we never trust auto-clustering as ground
+    truth. The user adopts suggestions into named identities and curates
+    them; this is the persistence layer for that workflow.
+    """
+
+    __tablename__ = "identities"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_id)
+    incident_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    # Loose YOLO-class hint: "person", "vehicle", "object", "other".
+    # Pre-fills the cluster threshold defaults (people need looser
+    # matching than vehicles since pose varies more).
+    kind: Mapped[str] = mapped_column(String(32), nullable=False, default="person")
+    notes: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    color: Mapped[str] = mapped_column(String(16), nullable=False, default="#5b8def")
+    # Locking freezes the membership: subsequent auto-cluster runs and
+    # exclusions may not modify the identity. The user toggles this once
+    # they've curated.
+    locked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class IdentityMember(Base):
+    """A detection assigned to an identity. Many-to-one detection -> identity
+    (a detection belongs to at most one identity at a time)."""
+
+    __tablename__ = "identity_members"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    identity_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("identities.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    detection_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("video_detections.id", ondelete="CASCADE"),
+        nullable=False, unique=True, index=True,
+    )
+    # Where the assignment came from. ``auto`` means a future automated
+    # pass made it; ``manual`` means the user clicked. Surfaced in the UI
+    # so manual assignments are visually distinct from machine ones.
+    source: Mapped[str] = mapped_column(String(16), nullable=False, default="manual")
+    confidence: Mapped[float] = mapped_column(Float, default=1.0, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
+class IdentityExclusion(Base):
+    """Negative training data: "this detection is **not** that identity".
+
+    When the user rejects a suggested match, we record it so the auto-
+    clusterer stops re-suggesting the same pair. Surfaces in the
+    inspector as a collapsed "rejected" list.
+    """
+
+    __tablename__ = "identity_exclusions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    identity_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("identities.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    detection_id: Mapped[int] = mapped_column(
+        Integer, ForeignKey("video_detections.id", ondelete="CASCADE"),
+        nullable=False, index=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=utcnow, nullable=False
+    )
+
+
 class WorkerHeartbeat(Base):
     """Per-worker heartbeat row, updated every ~30s by long-running workers.
 
