@@ -78,6 +78,12 @@ export interface JobRead {
   kind: JobKind;
   status: JobStatus;
   progress: number;
+  /** Human-readable stage label set by the worker (e.g. "encoding", "hashing"). */
+  stage?: string | null;
+  /** Fine-grained substage detail (e.g. "1:23 / 4:56" or "312/600 frames"). */
+  progress_detail?: string | null;
+  /** Estimated seconds remaining for in-flight jobs. SSE-only field. */
+  eta_seconds?: number | null;
   error: string | null;
   attempts: number;
   worker_id: string | null;
@@ -85,6 +91,27 @@ export interface JobRead {
   started_at: string | null;
   finished_at: string | null;
   created_at: string;
+}
+
+/**
+ * Payload of the `/api/jobs/stream` global queue summary stream and its
+ * one-shot `/api/jobs/summary` sibling. Powers the global queue badge in
+ * the app header.
+ */
+export interface JobsSummary {
+  counts: Record<JobStatus, number>;
+  top_running: Array<{
+    id: number;
+    kind: JobKind;
+    progress: number;
+    stage: string | null;
+    progress_detail: string | null;
+    eta_seconds: number | null;
+    video_id: string;
+    original_filename: string;
+    incident_id: string;
+    incident_name: string;
+  }>;
 }
 
 export interface TestVideoEntry {

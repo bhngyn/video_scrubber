@@ -55,10 +55,19 @@ export function IngestStrip({ jobs, className }: IngestStripProps) {
                   <div className="text-ink-secondary">
                     {present
                       ? job!.status === "processing"
-                        ? `processing — ${job!.progress}%`
+                        ? `${job!.stage ?? "processing"} — ${job!.progress}%${
+                            job!.eta_seconds != null
+                              ? ` · ~${formatEta(job!.eta_seconds)}`
+                              : ""
+                          }`
                         : job!.status
                       : "not yet enqueued"}
                   </div>
+                  {job?.progress_detail && (
+                    <div className="text-ink-tertiary font-tabular mt-0.5">
+                      {job.progress_detail}
+                    </div>
+                  )}
                   {job?.error && (
                     <div className="text-status-failed mt-1 max-w-xs whitespace-pre-wrap">
                       {job.error}
@@ -94,4 +103,20 @@ export function IngestSummary({ jobs }: { jobs: JobRead[] }) {
       Ingesting {readyCount}/{total}
     </span>
   );
+}
+
+/**
+ * Render an ETA in seconds as the most natural-feeling unit. Tracks the
+ * UI's "honest about long jobs" convention: don't pretend to be precise
+ * past the granularity that makes sense.
+ */
+export function formatEta(seconds: number): string {
+  if (seconds <= 0) return "done";
+  if (seconds < 60) return `${seconds}s`;
+  const m = Math.round(seconds / 60);
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  if (remM === 0) return `${h}h`;
+  return `${h}h ${remM}m`;
 }

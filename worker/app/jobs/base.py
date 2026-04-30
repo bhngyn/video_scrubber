@@ -39,11 +39,28 @@ class JobContext:
         """
         self.job.progress = max(0, min(100, percent))
 
-    async def flush_progress(self) -> None:
-        """Commit just the progress field via a fresh short transaction.
+    def set_stage(self, stage: str | None) -> None:
+        """In-memory stage update. Surfaces in the UI as a human label
+        next to the progress bar (e.g. "decoding", "embedding"). ``None``
+        clears the stage. Cheap; only flushed on the next ``flush_progress``.
+        """
+        if stage is not None:
+            stage = stage[:64]
+        self.job.stage = stage
 
-        Lets ffmpeg jobs publish per-frame progress to the UI without
-        prematurely committing the main job's pending status changes.
+    def set_progress_detail(self, detail: str | None) -> None:
+        """Optional fine-grained detail under the stage label, e.g.
+        ``"312/600 frames"``. Truncated to the column's 128-char limit
+        rather than raising — UI strings shouldn't crash a job."""
+        if detail is not None:
+            detail = detail[:128]
+        self.job.progress_detail = detail
+
+    async def flush_progress(self) -> None:
+        """Commit just the progress / stage / detail fields via a fresh
+        short transaction. Lets ffmpeg-style jobs publish per-frame
+        progress to the UI without prematurely committing the main job's
+        pending status changes.
         """
         from video_explorer_common.db.session import session_factory
 
@@ -52,6 +69,8 @@ class JobContext:
             obj = await s.get(ProcessingJob, self.job.id)
             if obj is not None:
                 obj.progress = self.job.progress
+                obj.stage = self.job.stage
+                obj.progress_detail = self.job.progress_detail
                 await s.commit()
 
 

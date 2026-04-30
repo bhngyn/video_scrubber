@@ -1,6 +1,8 @@
 import { Link, useLocation } from "react-router-dom";
 import { Settings as SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
+
+import { QueueBadge } from "@/components/QueueBadge";
 import { cn } from "@/lib/cn";
 
 interface AppShellProps {
@@ -32,6 +34,7 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
         </div>
         <div className="flex items-center gap-3">
           {rightSlot}
+          <QueueBadge />
           <Link
             to="/settings"
             title="Settings"
