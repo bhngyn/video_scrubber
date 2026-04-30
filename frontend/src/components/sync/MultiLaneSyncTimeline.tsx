@@ -9,7 +9,7 @@
  *   - Pin any lane as the reference (its offset locks at 0).
  *   - Keyboard: arrow keys nudge the focused lane's offset (per-fps frames).
  */
-import { useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { useQueries } from "@tanstack/react-query";
 
 import { api } from "@/lib/api";
@@ -290,22 +290,29 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // ------------- Playhead scrub on the master ruler -------------
-  // Lanes have their own drag-to-nudge, so the ruler is the scrub target.
-  const xToMasterSec = (clientX: number, host: HTMLElement): number => {
+  // ------------- Playhead scrub -------------
+  // The ruler is the canonical x=0 reference, but the user can grab the
+  // playhead from anywhere along its vertical extent (the line is thin so
+  // we provide a wide, transparent hit-target that overlays it). Both entry
+  // points share `xToMasterSec` keyed off `rulerRef`, so coordinates always
+  // resolve against the same rect.
+  const rulerRef = useRef<HTMLDivElement | null>(null);
+  const xToMasterSec = (clientX: number): number => {
+    const host = rulerRef.current;
+    if (!host) return startSec;
     const rect = host.getBoundingClientRect();
     const x = clientX - rect.left;
     return startSec + Math.max(0, x) / Math.max(0.001, pxPerSec);
   };
   const onScrubPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
-    setPlayheadSec(xToMasterSec(e.clientX, e.currentTarget));
+    setPlayheadSec(xToMasterSec(e.clientX));
     playheadDragRef.current.active = true;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
   };
   const onScrubPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!playheadDragRef.current.active) return;
-    setPlayheadSec(xToMasterSec(e.clientX, e.currentTarget));
+    setPlayheadSec(xToMasterSec(e.clientX));
   };
   const onScrubPointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
     if (!playheadDragRef.current.active) return;
@@ -317,6 +324,7 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
     <section className="bg-panel border-t border-border shrink-0">
       <div className="px-2 pt-2 pb-2" ref={containerRef}>
         <MasterRuler
+          ref={rulerRef}
           startSec={startSec}
           endSec={endSec}
           pxPerSec={pxPerSec}
@@ -344,19 +352,42 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
               />
             </div>
           )}
-          {/* Vertical playhead line */}
+          {/* Playhead — a 1px cyan line for precision plus a wide transparent
+              hit-target so the user can grab it from anywhere along its
+              vertical extent (was hard to click at 1px). The diamond
+              handle at the top acts as a visual grip. */}
           <div
-            className="absolute top-0 bottom-0 pointer-events-none z-20"
+            className="absolute top-0 bottom-0 z-20 cursor-ew-resize select-none touch-none"
             style={{
-              left: (playheadSec - startSec) * pxPerSec,
-              width: 1,
-              background: "#4cc9f0",
-              boxShadow: "0 0 0 0.5px rgba(76,201,240,0.4)",
+              left: (playheadSec - startSec) * pxPerSec - 7,
+              width: 15,
             }}
+            onPointerDown={onScrubPointerDown}
+            onPointerMove={onScrubPointerMove}
+            onPointerUp={onScrubPointerUp}
+            onPointerCancel={onScrubPointerUp}
+            role="slider"
+            aria-label="Playhead — drag to scrub"
+            aria-valuemin={Math.round(startSec * 1000)}
+            aria-valuemax={Math.round(endSec * 1000)}
+            aria-valuenow={Math.round(playheadSec * 1000)}
           >
+            {/* the visible 1px line, centered in the 15px hit-extension */}
             <div
-              className="absolute -left-1 -top-1 w-2 h-2 rotate-45 bg-accent"
-              style={{ borderRadius: 1 }}
+              className="absolute top-0 bottom-0 left-[7px] pointer-events-none"
+              style={{
+                width: 1,
+                background: "#4cc9f0",
+                boxShadow: "0 0 0 0.5px rgba(76,201,240,0.4)",
+              }}
+            />
+            {/* fat grip diamond at the top — easy to grab visually */}
+            <div
+              className="absolute -top-1.5 left-[1px] w-[13px] h-[13px] rotate-45 bg-accent pointer-events-none"
+              style={{
+                borderRadius: 2,
+                boxShadow: "0 0 0 1px rgba(0,0,0,0.5), 0 1px 2px rgba(0,0,0,0.4)",
+              }}
             />
           </div>
           {group.members.map((m) => {
@@ -420,21 +451,20 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
 // Master ruler (HTML; minimal, just tick lines + labels every ~5 s)
 // ---------------------------------------------------------------------------
 
-function MasterRuler({
-  startSec,
-  endSec,
-  pxPerSec,
-  onPointerDown,
-  onPointerMove,
-  onPointerUp,
-}: {
-  startSec: number;
-  endSec: number;
-  pxPerSec: number;
-  onPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerMove?: (e: React.PointerEvent<HTMLDivElement>) => void;
-  onPointerUp?: (e: React.PointerEvent<HTMLDivElement>) => void;
-}) {
+const MasterRuler = forwardRef<
+  HTMLDivElement,
+  {
+    startSec: number;
+    endSec: number;
+    pxPerSec: number;
+    onPointerDown?: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onPointerMove?: (e: React.PointerEvent<HTMLDivElement>) => void;
+    onPointerUp?: (e: React.PointerEvent<HTMLDivElement>) => void;
+  }
+>(function MasterRuler(
+  { startSec, endSec, pxPerSec, onPointerDown, onPointerMove, onPointerUp },
+  ref,
+) {
   const totalSec = Math.max(0.001, endSec - startSec);
   const widthPx = totalSec * pxPerSec;
   const interval = pickInterval(totalSec, widthPx);
@@ -444,7 +474,8 @@ function MasterRuler({
   }
   return (
     <div
-      className="relative h-6 mb-1 bg-card rounded border border-border cursor-ew-resize"
+      ref={ref}
+      className="relative h-7 mb-1 bg-card rounded border border-border cursor-ew-resize touch-none"
       style={{ width: widthPx }}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
@@ -454,7 +485,7 @@ function MasterRuler({
       {ticks.map((tk, i) => (
         <div
           key={i}
-          className="absolute top-0 bottom-0 border-l border-border flex items-end pl-1"
+          className="absolute top-0 bottom-0 border-l border-border flex items-end pl-1 pointer-events-none"
           style={{ left: tk.x }}
         >
           <span className="text-[10px] font-mono text-ink-tertiary translate-y-[2px]">
@@ -465,13 +496,13 @@ function MasterRuler({
       {/* master t=0 guide */}
       {startSec <= 0 && endSec >= 0 && (
         <div
-          className="absolute top-0 bottom-0 border-l border-accent-dim/60"
+          className="absolute top-0 bottom-0 border-l border-accent-dim/60 pointer-events-none"
           style={{ left: -startSec * pxPerSec }}
         />
       )}
     </div>
   );
-}
+});
 
 function pickInterval(totalSec: number, widthPx: number): number {
   // Aim for ~80 px between ticks.

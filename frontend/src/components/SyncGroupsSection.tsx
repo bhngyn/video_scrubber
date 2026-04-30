@@ -7,11 +7,12 @@
  */
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Layers, Plus, Trash2 } from "lucide-react";
+import { Check, Layers, Plus, Trash2 } from "lucide-react";
 
 import { Button } from "@/components/Button";
 import { Modal } from "@/components/Modal";
 import { Field, TextInput } from "@/components/Field";
+import { SpriteThumbnail } from "@/components/SpriteThumbnail";
 import {
   useCreateSyncGroup,
   useDeleteSyncGroup,
@@ -19,6 +20,7 @@ import {
   useSyncGroups,
 } from "@/lib/queries";
 import { truncate } from "@/lib/format";
+import { cn } from "@/lib/cn";
 
 interface Props {
   incidentId: string;
@@ -163,30 +165,70 @@ function NewSyncGroupModal({
         </Field>
 
         <Field label={`Videos (${picked.size} selected)`}>
-          <div className="border border-border rounded max-h-60 overflow-y-auto bg-panel">
+          <div className="border border-border rounded max-h-[420px] overflow-y-auto bg-panel">
             {videos.length === 0 && (
               <div className="p-3 text-xs text-ink-tertiary">
                 No videos in this incident yet.
               </div>
             )}
-            {videos.map((v) => (
-              <label
-                key={v.id}
-                className="flex items-center gap-2 px-2.5 py-1.5 border-b border-border last:border-b-0 cursor-pointer hover:bg-card"
-              >
-                <input
-                  type="checkbox"
-                  checked={picked.has(v.id)}
-                  onChange={() => toggle(v.id)}
-                />
-                <span className="font-mono text-xs text-ink-secondary truncate flex-1">
-                  {truncate(v.original_filename, 60)}
-                </span>
-                <span className="text-xs text-ink-tertiary font-mono shrink-0">
-                  {v.fps ?? "?"} fps
-                </span>
-              </label>
-            ))}
+            {videos.map((v) => {
+              const isPicked = picked.has(v.id);
+              return (
+                <label
+                  key={v.id}
+                  className={cn(
+                    "flex items-center gap-3 px-2.5 py-2 border-b border-border last:border-b-0 cursor-pointer transition-colors",
+                    isPicked ? "bg-accent/10 hover:bg-accent/15" : "hover:bg-card",
+                  )}
+                >
+                  <input
+                    type="checkbox"
+                    checked={isPicked}
+                    onChange={() => toggle(v.id)}
+                    className="sr-only"
+                  />
+                  <div className="relative shrink-0">
+                    <SpriteThumbnail
+                      incidentId={incidentId}
+                      videoId={v.id}
+                      fps={v.fps ?? 30}
+                      frame={Math.floor((v.frame_count ?? 30) / 2)}
+                      width={120}
+                      className={cn(
+                        "ring-1 transition-shadow",
+                        isPicked
+                          ? "ring-2 ring-accent shadow-[0_0_0_1px_var(--color-accent)]"
+                          : "ring-border",
+                      )}
+                    />
+                    {isPicked && (
+                      <span
+                        aria-hidden
+                        className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-accent text-page flex items-center justify-center shadow"
+                      >
+                        <Check size={12} strokeWidth={3} />
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-prose-sm text-ink-primary truncate">
+                      {truncate(v.original_filename, 60)}
+                    </div>
+                    <div className="text-prose-xs text-ink-tertiary font-tabular mt-0.5">
+                      {v.fps ? `${v.fps.toFixed(2)} fps` : "? fps"}
+                      {v.duration_seconds != null && (
+                        <>
+                          {" · "}
+                          {Math.floor(v.duration_seconds / 60)}m
+                          {String(Math.floor(v.duration_seconds % 60)).padStart(2, "0")}s
+                        </>
+                      )}
+                      {v.width && v.height && ` · ${v.width}×${v.height}`}
+                    </div>
+                  </div>
+                </label>
+              );
+            })}
           </div>
         </Field>
 
