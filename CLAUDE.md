@@ -57,7 +57,11 @@ data/
 
 - **Incident** — `id`, `name`, `case_number`, `created_at`, `investigator`, `notes`
 - **Video** — `id`, `incident_id`, `original_path`, `original_filename`, `original_hash` (sha256), `fps`, `r_frame_rate`, `avg_frame_rate`, `duration_seconds`, `frame_count`, `width`, `height`, `codec`, `audio_codec`, `created_at`. `fps` is canonical (CFR-coerced); `r_frame_rate` and `avg_frame_rate` are stored verbatim from ffprobe so VFR sources can be recognised after the fact.
-- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion` | `phash`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `attempts`, `worker_id`, `claimed_at`, `started_at`, `finished_at`, `created_at`. Claims are atomic via `UPDATE ... RETURNING`; the worker's startup reconciler resets stale `processing` rows so a crashed worker can't leak hung jobs.
+- **ProcessingJob** — `id`, `video_id`, `kind` (`hash` | `probe` | `proxy` | `waveform_10ms` | `waveform_100ms` | `waveform_1s` | `thumbs_1s` | `thumbs_5f` | `motion` | `phash` | `vision`), `status` (`pending` | `processing` | `ready` | `failed`), `progress` (0-100), `error`, `attempts`, `worker_id`, `claimed_at`, `started_at`, `finished_at`, `created_at`. Claims are atomic via `UPDATE ... RETURNING`; the worker's startup reconciler resets stale `processing` rows so a crashed worker can't leak hung jobs.
+- **Identity** — `id`, `incident_id`, `label`, `kind` (free-text — used to be person/vehicle/object, now anything: "Police", "Medical", etc.), `notes`, `color`, `locked`, timestamps. **IdentityMember** binds a `VideoDetection` to an Identity with `source` ("manual" | "auto") and `confidence`. **IdentityExclusion** is the negative side ("this detection is NOT this identity"). Used to surface curated *types* of people / objects under the Browse-mode Types tab.
+- **VideoDetection** — `id`, `video_id`, `frame_number`, `class_name`, `confidence`, normalized bbox, `embedding` (DINOv2 bytes), `encoder` — produced by the `vision` ingest job.
+- **VideoFrameEmbedding** — full-frame DINOv2 embedding per sampled frame, separate from per-detection embeddings so crop search can target either kind.
+- **WorkerHeartbeat** — `(worker_kind, host)`-keyed liveness rows the host vision/proxy workers upsert every 30s. Powers the Settings vision-acceleration panel and the workspace-level WorkersBanner.
 - **Marker** — `id`, `video_id`, `kind` (`point` | `segment`), `start_frame`, `start_seconds`, `end_frame` (null for points), `end_seconds` (null for points), `label`, `description`, `category`, `color`, `created_at`, `created_by`
 - **MarkerCategory** — `id`, `slug`, `label`, `color`, `icon` (optional, slug `^[a-z0-9-]{1,32}$`), `sort_order`. Editable from the Settings page.
 - **SyncGroup** — `id`, `incident_id`, `name` — for the multi-video synchronized timeline
@@ -137,6 +141,23 @@ ffmpeg -i <original> \
 
 videotoolbox uses a quality scale (1–100, higher is better) instead of CRF; `PROXY_VT_QUALITY=60` is roughly comparable to libx264 CRF 23 at 720p. `-allow_sw 1` lets ffmpeg fall back to videotoolbox's software path if the hardware encoder is unavailable (e.g., inside a Mac VM); better than failing the job. All other flags match the libx264 recipe so the resulting proxy is interchangeable from the player's perspective.
 
+### Vision acceleration on macOS (host worker)
+
+The `vision` ingest job (DINOv2 frame + per-detection embeddings) and **all live visual-search queries** run through a host-side launchd worker on Apple Silicon — same rationale as the host proxy worker, but the win is bigger: MPS embedding is ~5× faster than CPU torch, *and* keeping torch out of the backend image saves ~500 MB.
+
+Two surfaces:
+
+1. **Ingest** — claims `vision` jobs from the backend's `/api/_internal/host-vision/*` endpoints, embeds, posts results back. Same heartbeat / claim / reconcile contract as the proxy host worker.
+2. **Live queries** — a stdlib `ThreadingHTTPServer` on `127.0.0.1:8765` exposes:
+   - `GET /health` → `{ok, encoder}`
+   - `POST /embed-image` → request body is JPEG/PNG bytes, response is raw float32 LE embedding bytes (same byte format as stored embeddings, so the result is directly comparable)
+
+   Backend's `visual-search/from-frame-region` and `visual-search/from-image` extract the frame (or accept the upload), JPEG-encode it, POST to this URL via [backend/app/services/host_vision_query.py](backend/app/services/host_vision_query.py), then run the cosine NN search with whatever bytes come back. If the host URL is unset OR the worker is unreachable, the backend falls back to in-process torch when available, otherwise returns a 503 that the **WorkersBanner** turns into an actionable "start the worker" message.
+
+Setup: `make install-vision-worker` (one-time venv + weights), then either `make vision-worker` (foreground) or `launchctl start com.video-explorer.vision-worker` (background). `make uninstall-vision-worker` reverses the launchd install.
+
+`VISION_HOST_QUERY_URL` defaults to `http://host.docker.internal:8765` in `docker-compose.yml`; an `extra_hosts: host.docker.internal:host-gateway` line keeps the route working on Linux Docker too.
+
 ### Waveform peaks format
 
 Binary, little-endian, interleaved min/max int16 pairs. One pair per bucket. Header: `magic(4) version(uint8) channels(uint8) sample_rate(uint32) bucket_size_samples(uint32) num_buckets(uint32)`. Document the format in `backend/app/ingest/waveform.py` — the frontend parser must match exactly.
@@ -150,18 +171,26 @@ React + TypeScript + Vite. The timeline component is the heart of the app.
 Wired in [frontend/src/App.tsx](frontend/src/App.tsx). `<TooltipProvider>` and `<CommandPalette />` (Cmd/Ctrl+K) wrap all routes app-level.
 
 - `/` — IncidentsList
-- `/settings` — Settings (marker-category CRUD with color + icon picker; proxy storage stats + nuke)
-- `/incidents/:id` — **CaseBoard** (the new incident hub; replaces the old `IncidentDetail`)
-- `/incidents/:id/videos/:videoId` — VideoReview
-- `/incidents/:id/sync-groups/:sgId` — SyncReview (rewritten — multi-lane)
-- `/incidents/:id/assemblies/:aid` — **AssemblyBuilder**
-- `/incidents/:id/deliver` — **Deliver** (pre-flight export validator)
+- `/search` — image-upload reverse search (phash + DINOv2 embedding) across the whole library
+- `/settings` — Settings (marker-category CRUD, proxy storage, vision-acceleration panel)
+- `/incidents/:id` — **WorkspaceLayout** (chrome) with five nested modes:
+  - index → **BrowseMode** (was CaseBoard)
+  - `videos/:videoId` → **MarkMode** (was VideoReview)
+  - `sync-groups/:sgId` → **SyncMode** (was SyncReview)
+  - `assemblies/:aid` → **ComposeMode** (was AssemblyBuilder)
+  - `deliver` → **DeliverMode**
 
-### Case Board
+### Workspace shell
 
-[frontend/src/pages/CaseBoard.tsx](frontend/src/pages/CaseBoard.tsx) — the central hub for an incident. Two-column layout: left column is a tabbed panel (Timeline / Moments / Markers); right column is the activity rail that swaps to an inspector when a moment, marker, or video is selected.
+[frontend/src/components/workspace/WorkspaceLayout.tsx](frontend/src/components/workspace/WorkspaceLayout.tsx) owns the chrome that survives mode switches: incident header (editable name, count strip, delete), the five-mode strip, the threshold chip, the autosave indicator, the multi-angle player dock, and the persistent [WorkersBanner](frontend/src/components/WorkersBanner.tsx) that flags missing required workers with copy-pasteable start commands. State lives in [useWorkspace](frontend/src/store/workspace.ts) — last-touched video / sync group / assembly per incident — so clicking "Mark" jumps back to where you were.
 
-Selection is mutually exclusive and lives in the Zustand store [frontend/src/store/caseBoardSelection.ts](frontend/src/store/caseBoardSelection.ts) — one selection at a time, plus active tab, hover state for cross-lane highlighting, the moment-confidence threshold, and the multi-angle player visibility flag.
+### Browse mode
+
+[frontend/src/pages/BrowseMode.tsx](frontend/src/pages/BrowseMode.tsx) — the index of an incident. Two-column layout: left is a tabbed panel (**Timeline / Scenes / Markers / Types**); right is the activity rail that swaps to an inspector when a scene, marker, or video is selected.
+
+Selection is mutually exclusive and lives in the Zustand store [frontend/src/store/caseBoardSelection.ts](frontend/src/store/caseBoardSelection.ts) — one selection at a time, plus active tab, hover state for cross-lane highlighting, the scene-confidence threshold, and the multi-angle player visibility flag.
+
+The **Types** tab ([components/caseboard/TypesTab.tsx](frontend/src/components/caseboard/TypesTab.tsx)) is the People & Things workflow reframed for visual-category matching ("all police uniforms in this incident") rather than per-person identity. Default cosine threshold 0.50 — at this looseness DINOv2 person crops cluster by uniform / silhouette / colour. The slider is labelled Tight ↔ Loose; tightening past ~0.85 splits one type into individual people. Backed by the same `Identity` + `IdentityMember` model under the hood.
 
 **Moments** are the transitive closure of phash scene-match pairs, computed client-side by `computeMoments()` in [frontend/src/lib/moments.ts](frontend/src/lib/moments.ts). Two pairs collapse into one moment if they overlap or touch within `MERGE_GAP_FRAMES = 30`. Sorted by witness count (desc) then mean Hamming distance (asc). `syncOffsetsForMoment()` derives per-witness `offset_frames` for one-click sync-group creation.
 
@@ -242,7 +271,8 @@ Principles that govern this renderer (and any future replacement):
 - `,` and `.` for frame back/forward
 - Arrow keys for ±1s, shift+arrow for ±10s
 - `M` drops point marker, `I`/`O` set in/out for segment marker
-- `?` opens shortcut overlay ([frontend/src/components/ShortcutHelp.tsx](frontend/src/components/ShortcutHelp.tsx) — covers transport, markers, sync timeline, and assembly editor)
+- `f` opens the **CropSelector** — drag a rectangle on the current frame and the backend runs a region-based DINOv2 search across the incident. `Shift+F` opens the unified search panel (full-frame phash + embedding).
+- `?` opens shortcut overlay ([frontend/src/components/ShortcutHelp.tsx](frontend/src/components/ShortcutHelp.tsx) — covers transport, markers, search, sync timeline, and assembly editor)
 
 The frame-step path in [frontend/src/player/Player.tsx](frontend/src/player/Player.tsx) is fiddly — two FP traps to dodge. (1) `lastRvfcFrameRef` gates the follow-the-store effect so post-pause sub-frame drift between rVFC and the store doesn't ping-pong the video backwards. (2) Frame-step computes its base as `max(timeToFrame(currentTime), store.frame)` because the store can trail `currentTime` by one frame at pause (rVFC fires on presented frames), AND `currentTime` can read back as `N-1` after we set it to `N / fps` due to IEEE 754 round-trip — using either in isolation swallows a `,`/`.` press. Don't simplify without re-reading the comments.
 
@@ -273,6 +303,22 @@ REST, resource-oriented. All endpoints under `/api/`.
 - `GET/POST/PATCH/DELETE /incidents/{id}/sync-groups` and `/sync-groups/{id}`; member CRUD at `/sync-groups/{id}/members` and `/sync-members/{id}`
 - `GET/POST /incidents/{id}/assemblies`, `GET/PATCH/DELETE /assemblies/{id}`; segment CRUD at `POST /assemblies/{id}/segments`, `POST /assemblies/{id}/segments/from-marker`, `PATCH/DELETE /assembly-segments/{id}`
 - `GET /incidents/{id}/scene-matches?threshold=<0-64>` — cross-camera phash matches, returned as groups of band-collapsed pairs
+- `GET /incidents/{id}/audio-sync-candidates?threshold=<0..1>` — pairs of videos with strong audio cross-correlation overlap; SyncReview's "Suggest from audio" button reads this
+- `GET /incidents/{id}/duplicates`, `GET /videos/{id}/duplicate-of` — exact-hash dedup surface (separate from phash scene matching)
+- `GET /phash-search?phash=<int64>&threshold=<0-64>&top_k=<n>&exclude_video=<id>` — cross-incident reverse phash lookup
+- **Visual search** (DINOv2 embedding, routed through the host vision worker — see *Vision-acceleration* below):
+  - `POST /visual-search/from-image` — multipart image upload
+  - `POST /visual-search/from-frame-region` — JSON `{video_id, frame, bbox?}`; the `f`-shortcut crop tool lives on this
+  - `POST /visual-search/from-detection/{id}` — re-ID using a stored detection's embedding (no live encoding required)
+- **Identities / People & Things → Types**:
+  - `GET/POST /incidents/{id}/identities`, `PATCH/DELETE /identities/{id}`
+  - `GET /incidents/{id}/auto-clusters?threshold=&classes=&hide_assigned=` — union-find clustering over the embedding library; default threshold 0.50
+  - `POST /identities/{id}/members`, `DELETE /identity-members/{id}`, `POST /identities/{id}/exclusions`
+  - `GET /videos/{id}/detections?frame=&radius=` — detection overlay for the player
+  - `GET /incidents/{id}/detection-summary` — per-class counts for the Types tab gating
+- **Worker liveness**:
+  - `GET /vision/status` — most-recent vision-worker heartbeat (Settings page)
+  - `GET /workers/status` — aggregate liveness across docker analysis worker, host vision worker, host proxy worker; powers the persistent WorkersBanner
 - Marker category create/update/read carry an optional `icon` field (slug)
 - `GET /incidents/{id}/export.xml` — Premiere XML download (incident-wide)
 - `GET /assemblies/{id}/export.xml` — Premiere XML download (single assembly)
@@ -327,6 +373,7 @@ the live renderer; the prior 2D-canvas path has been removed.
 - ✅ **UI revision**: Per-video marker summary on the incident detail page (`MarkerSummary` mini-strip + counts + category swatches; click-to-seek deep-links via `?seek=` / `?marker=`).
 - ✅ **Bulk test-video ingest**: `frontend/src/components/TestVideoBrowser.tsx` renders the recursive `/test-videos` listing as a folder tree (groups by `relative_path` prefix on the client; the backend already recurses via `rglob`). Per-folder tri-state checkbox, top-level "Select all unadded", and a bulk-register runner that fires `from-path` POSTs with bounded concurrency (4 in flight) — needed because investigators dropping ≥10 evidence clips into an incident shouldn't have to click Register N times. Pairs with the incident-scoped SSE above; the per-row stream pattern would have ceilinged the ingest UI at ~5 videos.
 - ✅ **Phase 6 — Cross-angle discovery & assembly**: `phash` ingest job + `VideoPhash` table + scene-match service (numpy all-pairs Hamming + 2 s band collapse); Case Board hub with Moments transitive closure and per-selection inspectors; multi-angle player overlay; multi-lane SyncReview rewrite with click-click snap workflow; Assembly + AssemblySegment data model, three-pane builder, multi-track Premiere XML export, single-assembly download endpoint; Deliver pre-flight validator; global Command Palette (Cmd/Ctrl+K); Tooltip / Kbd primitives; marker-category icon support; Settings page CRUD for marker categories and proxy storage; per-video `MatchSummary` strip on incident detail.
+- ✅ **Phase 7 — Visual signatures & V3 workspace**: DINOv2 vision ingest job (host MPS worker on Apple Silicon, in-container CPU fallback elsewhere); `VideoDetection` + `VideoFrameEmbedding` tables; cross-incident reverse phash lookup; `/search` image-upload reverse-search page; cross-incident exact-hash duplicate detection; live crop / region search with `f` shortcut and toolbar button on Mark mode, routed through the host vision worker's `127.0.0.1:8765/embed-image` endpoint so the backend image stays lean; reframed People & Things as the **Types** tab in Browse (default cosine 0.50 for type-level matching); audio cross-correlation sync candidates surfaced from SyncReview; **WorkspaceLayout** v3 shell with five mode tabs (Browse / Mark / Sync / Compose / Deliver), threshold chip, autosave indicator, multi-angle dock, and persistent **WorkersBanner** that names missing required workers and the exact command to start them.
 
 ## Outstanding work
 
@@ -343,6 +390,7 @@ Other deferred items called out in the plan but not blocking the MVP:
 - Worker-side HTTP for the `/api/_diag/processes` and `/api/_diag/videos/{id}/probe` diag endpoints — backend can't see the worker's process list or run ffprobe (CLAUDE.md hard rule), so these would need a small worker HTTP helper. Skipped in MVP.
 - Smooth reverse playback at fractional speeds; `J` currently steps backward one frame at a time.
 - The scene-match service is brute-force all-pairs O(n²) over `VideoPhash` rows in numpy. Fine at current scale (≤600 hashes/video, a few dozen videos/incident); revisit with an LSH index if incidents start carrying hundreds of long videos.
+- The host vision worker is single-flight on `/embed-image` queries (one model, serial inference). At one user this is fine; if multiple incident reviewers ever query concurrently, a small queue would prevent head-of-line blocking.
 
 ## Working style
 
@@ -373,6 +421,13 @@ make proxy-worker                      # foreground; Ctrl-C to stop
 make install-proxy-launchd             # background; starts at login
 make uninstall-proxy-launchd           # remove the launchd job
 
+# Host vision worker (Apple Silicon). Required for visual-search queries
+# unless you put torch into the backend image. See "Vision acceleration".
+make install-vision-worker             # one-time: venv + DINOv2/YOLO weights
+make vision-worker                     # foreground
+launchctl start com.video-explorer.vision-worker   # background (after install)
+make uninstall-vision-worker
+
 make user-guide                        # render docs/user-guide.pdf via WeasyPrint
 ```
 
@@ -380,6 +435,16 @@ make user-guide                        # render docs/user-guide.pdf via WeasyPri
 
 - `TEST_VIDEOS_DIR` — host directory holding the investigator's source videos; bind-mounted to `/test-videos` in the worker.
 - `HOST_DATA_ROOT` — absolute host path of `./data`; required for Premiere XML to find originals from the host (see [Premiere XML export](#premiere-xml-export)).
+
+### Standalone-vite mode
+
+For fast UI iteration without rebuilding the docker frontend container, run vite directly on the host against the running stack:
+
+```
+cd frontend && VITE_STANDALONE=1 npx vite     # serves on :5174 by default
+```
+
+`vite.config.ts` proxies `/api`, `/data`, *and* `/proxy-data` to the docker stack on `:666` when `VITE_STANDALONE=1`. The `/proxy-data` proxy is mandatory — without it, video URLs fall through to the SPA HTML fallback and the browser tries to demux HTML as MP4 (`DEMUXER_ERROR_COULD_NOT_OPEN`).
 
 ## End-user docs
 
