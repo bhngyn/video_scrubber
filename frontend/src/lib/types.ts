@@ -58,6 +58,43 @@ export interface DuplicateOfInfo {
   original_filename: string;
 }
 
+/**
+ * Vision worker liveness — the most recent heartbeat row scoped to the
+ * vision worker_kind. ``active`` is true when last_seen_at is within the
+ * last 60s; on the Settings page this drives the green / amber dot.
+ */
+export interface VisionStatus {
+  active: boolean;
+  host: string | null;
+  pid: number | null;
+  device: string | null;
+  encoder: string | null;
+  detector: string | null;
+  started_at: string | null;
+  last_seen_at: string | null;
+  seconds_since_seen: number | null;
+}
+
+/**
+ * Per-job-kind backfill progress for the persistent banner.
+ * ``eligible`` is gated on the kind's prerequisite (vision needs proxy=ready),
+ * so it's the right denominator for "X of Y videos done".
+ */
+export interface BackfillKindStatus {
+  kind: JobKind;
+  eligible: number;
+  completed: number;
+  processing: number;
+  pending: number;
+  failed: number;
+  eta_seconds: number | null;
+}
+
+export interface BackfillStatus {
+  kinds: BackfillKindStatus[];
+  checked_at: string;
+}
+
 export type JobStatus = "pending" | "processing" | "ready" | "failed";
 
 export type JobKind =

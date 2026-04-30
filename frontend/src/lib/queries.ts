@@ -17,6 +17,7 @@ import type {
   AssemblySegmentRead,
   AssemblySegmentUpdate,
   AssemblyUpdate,
+  BackfillStatus,
   DuplicateOfInfo,
   IncidentCreate,
   IncidentDuplicates,
@@ -39,6 +40,7 @@ import type {
   SyncMemberRead,
   TestVideoEntry,
   VideoRead,
+  VisionStatus,
 } from "./types";
 
 const k = {
@@ -846,4 +848,34 @@ export function useJobsSummary() {
   }, [qc]);
 
   return query;
+}
+
+/**
+ * Vision-acceleration status — drives the "active / inactive" pill on the
+ * Settings page. Refetched periodically (15s) so a freshly-launched host
+ * worker shows up without the user needing to reload.
+ */
+export function useVisionStatus() {
+  return useQuery({
+    queryKey: ["vision", "status"] as const,
+    queryFn: () => api.get<VisionStatus>("/api/vision/status"),
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * Per-job-kind backfill progress — drives the persistent banner that
+ * tells the investigator "12 of 47 videos done" while a heavy ingest
+ * tier (currently vision; later transcription) churns through pre-
+ * existing footage. Polled at 5s; the banner only renders when there's
+ * actual outstanding work, so steady-state cost is one cheap query.
+ */
+export function useBackfillStatus() {
+  return useQuery({
+    queryKey: ["backfill", "status"] as const,
+    queryFn: () => api.get<BackfillStatus>("/api/backfill-status"),
+    refetchInterval: 5_000,
+    staleTime: 2_000,
+  });
 }

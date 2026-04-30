@@ -25,6 +25,7 @@ from app.api.phash_search import router as phash_search_router
 from app.api.scene_matches import router as scene_matches_router
 from app.api.sync_groups import router as sync_groups_router
 from app.api.videos import router as videos_router
+from app.api.vision_status import router as vision_status_router
 from app.middleware.request_id import RequestIdMiddleware
 
 
@@ -81,6 +82,7 @@ def create_app() -> FastAPI:
     app.include_router(scene_matches_router, prefix="/api")
     app.include_router(phash_search_router, prefix="/api")
     app.include_router(duplicates_router, prefix="/api")
+    app.include_router(vision_status_router, prefix="/api")
     app.include_router(export_router, prefix="/api")
     return app
 
