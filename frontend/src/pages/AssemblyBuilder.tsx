@@ -1,19 +1,22 @@
 /**
- * Assembly editor page. Three-pane layout:
+ * Compose mode (v3) — formerly the AssemblyBuilder page.
+ *
+ * Three-pane layout:
  *
  *   left  — source clips palette (videos + segment markers as draggable chips)
  *   main  — multi-track timeline editor
  *   right — selected-clip details panel (slides in when a clip is selected)
+ *
+ * Chrome (incident header / mode strip / threshold / multi-angle dock) is
+ * provided by WorkspaceLayout.
  */
 import { useEffect, useMemo, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { ChevronLeft, ChevronRight, Download, Send, Trash2 } from "lucide-react";
+import { useNavigate, useOutletContext, useParams } from "react-router-dom";
+import { Download, Trash2 } from "lucide-react";
 
-import { AppShell } from "@/components/AppShell";
 import { Button } from "@/components/Button";
 import { TextInput } from "@/components/Field";
 import { Modal } from "@/components/Modal";
-import { AutosaveIndicator } from "@/components/AutosaveIndicator";
 import { AssemblyTimeline } from "@/components/assembly/AssemblyTimeline";
 import { SelectedClipPanel } from "@/components/assembly/SelectedClipPanel";
 import { SourceClipsPalette } from "@/components/assembly/SourceClipsPalette";
@@ -26,6 +29,8 @@ import {
   useUpdateAssembly,
   useUpdateAssemblySegment,
 } from "@/lib/queries";
+import { useWorkspace } from "@/store/workspace";
+import type { WorkspaceContext } from "@/components/workspace/WorkspaceLayout";
 
 const COMMON_RATES: Array<{ label: string; fps: number; ntsc: boolean }> = [
   { label: "23.976 (ntsc)", fps: 24, ntsc: true },
@@ -45,15 +50,22 @@ function rateLabel(fps: number, ntsc: boolean): string {
   return `${fps.toFixed(2)}${ntsc ? " (ntsc)" : ""}`;
 }
 
-export default function AssemblyBuilder() {
+export default function ComposeMode() {
   const navigate = useNavigate();
-  const { id: incidentId = "", aid = "" } = useParams<{ id: string; aid: string }>();
+  const { incident } = useOutletContext<WorkspaceContext>();
+  const incidentId = incident.id;
+  const { aid = "" } = useParams<{ aid: string }>();
   const { data: assembly, isLoading } = useAssembly(aid);
   const { data: videos = [] } = useIncidentVideos(incidentId);
   const update = useUpdateAssembly(aid, incidentId);
   const del = useDeleteAssembly(incidentId);
   const updateSeg = useUpdateAssemblySegment(aid);
   const delSeg = useDeleteAssemblySegment(aid);
+
+  const rememberAssembly = useWorkspace((s) => s.rememberAssembly);
+  useEffect(() => {
+    if (aid) rememberAssembly(incidentId, aid);
+  }, [incidentId, aid, rememberAssembly]);
 
   const [name, setName] = useState("");
   const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -126,37 +138,20 @@ export default function AssemblyBuilder() {
 
   if (isLoading || !assembly) {
     return (
-      <AppShell>
-        <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
-          Loading…
-        </div>
-      </AppShell>
+      <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
+        Loading…
+      </div>
     );
   }
 
+  // Save state from `nameSave` is observable here, but the autosave indicator
+  // lives in WorkspaceLayout's rightSlot. The aggregate indicator there only
+  // reflects incident-level autosaves; per-assembly name saves are signalled
+  // by the field's own focus-styled border.
+  void nameSave;
+
   return (
-    <AppShell
-      rightSlot={
-        <div className="flex items-center gap-3">
-          <AutosaveIndicator state={nameSave.state} errorMessage={nameSave.error} />
-          <Link
-            to={`/incidents/${incidentId}`}
-            className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
-          >
-            <ChevronLeft size={12} /> back to incident
-          </Link>
-          <Link
-            to={`/incidents/${incidentId}/deliver`}
-            className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
-            title="Run delivery pre-flight and export the full incident"
-          >
-            <Send size={12} />
-            Deliver
-            <ChevronRight size={12} />
-          </Link>
-        </div>
-      }
-    >
+    <div className="flex-1 flex flex-col min-h-0">
       {/* Header strip */}
       <div className="border-b border-border bg-panel px-3 py-2 flex items-center gap-3">
         <input
@@ -192,10 +187,7 @@ export default function AssemblyBuilder() {
       </div>
 
       {/* Three-pane body */}
-      <div
-        className="flex"
-        style={{ height: "calc(100vh - 48px - 41px)" }}
-      >
+      <div className="flex flex-1 min-h-0">
         <div style={{ width: 280, flexShrink: 0 }} className="overflow-hidden">
           <SourceClipsPalette videos={videos} />
         </div>
@@ -237,7 +229,7 @@ export default function AssemblyBuilder() {
           </Button>
         </div>
       </Modal>
-    </AppShell>
+    </div>
   );
 }
 

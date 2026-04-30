@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useParams, useSearchParams } from "react-router-dom";
-import { ChevronLeft, Copy, RotateCcw } from "lucide-react";
+import { useOutletContext, useParams, useSearchParams } from "react-router-dom";
+import { Copy, RotateCcw } from "lucide-react";
 
-import { AppShell } from "@/components/AppShell";
 import { Player } from "@/player/Player";
 import { Timeline } from "@/timeline/Timeline";
 import { MarkersPanel } from "@/components/MarkersPanel";
@@ -10,16 +9,11 @@ import { MarkerEditPanel } from "@/components/MarkerEditPanel";
 import { MarkerToolbar } from "@/components/MarkerToolbar";
 import { MatchSourceBanner } from "@/components/MatchSourceBanner";
 import { SceneMatchStrip } from "@/components/SceneMatchStrip";
-import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { ShortcutHelp } from "@/components/ShortcutHelp";
 import { UnifiedSearchPanel } from "@/components/UnifiedSearchPanel";
-import { useCaseBoardSelection } from "@/store/caseBoardSelection";
-import { computeMoments } from "@/lib/moments";
-import { useIncidentSceneMatches } from "@/lib/queries";
 import {
   useCreateMarker,
   useDeleteMarker,
-  useIncident,
   useJobsLive,
   useMarkerCategories,
   useMarkers,
@@ -32,6 +26,8 @@ import { usePlayhead, useViewport, frameToPx } from "@/store/playhead";
 import { useMarkerSelection } from "@/store/markers";
 import { useSpikesStore } from "@/store/spikes";
 import { useSpikes, nextSpike, prevSpike } from "@/timeline/spikes";
+import { useWorkspace } from "@/store/workspace";
+import type { WorkspaceContext } from "@/components/workspace/WorkspaceLayout";
 import {
   DEFAULT_MARKER_CATEGORY,
   DEFAULT_MARKER_COLOR,
@@ -40,13 +36,18 @@ import {
 } from "@/lib/types";
 import { frameToTime } from "@/util/frames";
 
-export default function VideoReview() {
-  const { id: incidentId = "", videoId = "" } = useParams<{
-    id: string;
-    videoId: string;
-  }>();
+export default function MarkMode() {
+  const { incident } = useOutletContext<WorkspaceContext>();
+  const incidentId = incident.id;
+  const { videoId = "" } = useParams<{ videoId: string }>();
 
-  const { data: incident } = useIncident(incidentId);
+  // Remember this video as the last touched in this incident, so the mode
+  // strip's "Mark" button takes the user back here on a subsequent visit.
+  const rememberVideo = useWorkspace((s) => s.rememberVideo);
+  useEffect(() => {
+    if (videoId) rememberVideo(incidentId, videoId);
+  }, [incidentId, videoId, rememberVideo]);
+
   const { data: video } = useQuery({
     queryKey: ["video", videoId],
     queryFn: () => api.get<VideoRead>(`/api/videos/${videoId}`),
@@ -344,13 +345,11 @@ export default function VideoReview() {
     }
   }, [selectedId]);
 
-  if (!incident || !video) {
+  if (!video) {
     return (
-      <AppShell>
-        <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
-          Loading…
-        </div>
-      </AppShell>
+      <div className="max-w-7xl mx-auto px-6 py-8 text-sm text-ink-tertiary">
+        Loading…
+      </div>
     );
   }
 
@@ -361,16 +360,7 @@ export default function VideoReview() {
   const proxyPurged = probeReady && !proxyJob;
 
   return (
-    <AppShell
-      rightSlot={
-        <Link
-          to={`/incidents/${incident.id}`}
-          className="text-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1"
-        >
-          <ChevronLeft size={12} /> back to incident
-        </Link>
-      }
-    >
+    <div className="flex-1 flex flex-col min-h-0">
       {/* Top bar */}
       <div className="border-b border-border px-3 py-1.5 bg-panel flex items-center gap-3 text-xs">
         <span className="text-ink-tertiary">{incident.case_number || "—"}</span>
@@ -555,7 +545,8 @@ export default function VideoReview() {
       </div>
 
       <ShortcutHelp open={helpOpen} onOpenChange={setHelpOpen} />
-      <ReviewMultiAngleHost incidentId={incident.id} />
+      {/* Multi-angle dock is mounted by WorkspaceLayout — survives mode
+          switches between Mark / Browse / Sync without unmounting. */}
       {searchFrame != null && (
         <div className="fixed top-12 right-0 bottom-0 w-[420px] z-30 border-l border-border bg-page shadow-2xl">
           <UnifiedSearchPanel
@@ -565,28 +556,7 @@ export default function VideoReview() {
           />
         </div>
       )}
-    </AppShell>
-  );
-}
-
-/** When the user shift-clicks a thumb on the SceneMatchStrip, the
- *  CommandPalette / SceneMatchStrip set `multiAngleMomentId` in the shared
- *  store and route here. We mount MultiAnglePlayer at the page level so it's
- *  available without a Case Board to wrap it. */
-function ReviewMultiAngleHost({ incidentId }: { incidentId: string }) {
-  const multiAngleMomentId = useCaseBoardSelection((s) => s.multiAngleMomentId);
-  const closeMultiAngle = useCaseBoardSelection((s) => s.closeMultiAngle);
-  const threshold = useCaseBoardSelection((s) => s.threshold);
-  const { data: scene } = useIncidentSceneMatches(incidentId, threshold);
-  const moments = scene ? computeMoments(scene) : [];
-  const moment = moments.find((m) => m.id === multiAngleMomentId) ?? null;
-  return (
-    <MultiAnglePlayer
-      open={Boolean(multiAngleMomentId)}
-      onClose={closeMultiAngle}
-      incidentId={incidentId}
-      moment={moment}
-    />
+    </div>
   );
 }
 

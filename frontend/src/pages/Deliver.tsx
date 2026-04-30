@@ -25,11 +25,10 @@
  *     be in the file.
  */
 import { useMemo } from "react";
-import { Link, useParams, useNavigate } from "react-router-dom";
+import { useNavigate, useOutletContext } from "react-router-dom";
 import {
   AlertTriangle,
   CheckCircle2,
-  ChevronLeft,
   Download,
   Film,
   Layers,
@@ -39,15 +38,14 @@ import {
   type LucideIcon,
 } from "lucide-react";
 
-import { AppShell } from "@/components/AppShell";
 import {
   useAssemblies,
-  useIncident,
   useIncidentAllMarkers,
   useIncidentVideos,
   useJobsByVideo,
   useSyncGroups,
 } from "@/lib/queries";
+import type { WorkspaceContext } from "@/components/workspace/WorkspaceLayout";
 import { formatTimecode } from "@/util/frames";
 import type {
   AssemblyRead,
@@ -258,10 +256,10 @@ function buildPreflight(
 // Page
 // ---------------------------------------------------------------------------
 
-export default function Deliver() {
-  const { id = "" } = useParams<{ id: string }>();
+export default function DeliverMode() {
+  const { incident } = useOutletContext<WorkspaceContext>();
+  const id = incident.id;
   const navigate = useNavigate();
-  const { data: incident } = useIncident(id);
   const { data: videos = [] } = useIncidentVideos(id);
   const { data: syncGroups = [] } = useSyncGroups(id);
   const { data: assemblies = [] } = useAssemblies(id);
@@ -279,26 +277,9 @@ export default function Deliver() {
   );
   const blockingWarnings = warnings.filter((w) => w.level === "warn");
 
-  if (!incident) {
-    return (
-      <AppShell>
-        <div className="max-w-4xl w-full mx-auto px-6 py-8 text-prose-sm text-ink-tertiary">
-          Loading…
-        </div>
-      </AppShell>
-    );
-  }
-
   return (
-    <AppShell>
+    <div className="flex-1 overflow-y-auto">
       <div className="max-w-4xl w-full mx-auto px-6 py-8">
-        <Link
-          to={`/incidents/${id}`}
-          className="text-prose-xs text-ink-secondary hover:text-ink-primary inline-flex items-center gap-1 mb-3"
-        >
-          <ChevronLeft size={12} /> {incident.name || "Incident"}
-        </Link>
-
         <header className="mb-6">
           <h1 className="text-prose-xl font-medium">Deliver</h1>
           <p className="text-prose-sm text-ink-tertiary mt-1">
@@ -418,7 +399,7 @@ export default function Deliver() {
           </a>
         </footer>
       </div>
-    </AppShell>
+    </div>
   );
 }
 
