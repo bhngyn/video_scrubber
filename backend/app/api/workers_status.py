@@ -29,10 +29,11 @@ import os
 from datetime import datetime, timezone
 from typing import Any
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.services.host_vision_query import launchctl_via_host
 from video_explorer_common.config import get_settings
 from video_explorer_common.db.models import (
     JobStatus,
@@ -263,3 +264,34 @@ async def get_workers_status(
         "workers": workers,
         "any_required_inactive": any_required_inactive,
     }
+
+
+# Settings panel uses these to start/stop/restart launchd-managed host
+# workers. Routed through the vision worker's HTTP server (see
+# app/services/host_vision_query.py) since it's the only host process the
+# backend can reach. Limitation: if the vision worker itself is dead, no
+# UI button can resurrect it — falls back to the "make vision-worker"
+# instructions in the inactive-state panel.
+_CONTROLLABLE_WORKERS = {
+    "proxy_worker": "proxy-worker",
+    "vision_worker": "vision-worker",
+}
+_ALLOWED_ACTIONS = {"start", "stop", "restart"}
+
+
+@router.post("/workers/{kind}/{action}")
+async def control_worker(kind: str, action: str) -> dict[str, Any]:
+    if kind not in _CONTROLLABLE_WORKERS:
+        raise HTTPException(status_code=404, detail=f"Unknown worker {kind!r}")
+    if action not in _ALLOWED_ACTIONS:
+        raise HTTPException(
+            status_code=400, detail=f"Unknown action {action!r}"
+        )
+    service = _CONTROLLABLE_WORKERS[kind]
+    ok, message = await launchctl_via_host(service, action)
+    if not ok:
+        # 502: the host vision worker either rejected the call or wasn't
+        # reachable. Surface the message so the UI can show it instead of
+        # a generic failure.
+        raise HTTPException(status_code=502, detail=message or "launchctl failed")
+    return {"ok": True, "service": service, "action": action, "message": message}

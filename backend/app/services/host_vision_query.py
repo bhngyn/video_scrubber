@@ -102,6 +102,37 @@ async def embed_via_host(
     return r.content, encoder
 
 
+async def launchctl_via_host(
+    service: str, action: str
+) -> tuple[bool, str]:
+    """Ask the host vision worker to ``launchctl`` one of the launchd
+    services. Returns ``(ok, message)`` — message is whatever the host
+    surfaced (stderr on failure, stdout on success), trimmed for display.
+
+    Why route through the vision worker: the backend is in Docker and
+    can't reach ``launchctl`` directly. The vision worker is the one host
+    process we already trust to take HTTP from inside the container.
+    """
+    url = host_query_url()
+    if not url:
+        return False, "host vision worker URL not configured"
+    try:
+        async with httpx.AsyncClient(timeout=12.0) as c:
+            r = await c.post(
+                f"{url}/launchctl",
+                json={"service": service, "action": action},
+            )
+    except httpx.HTTPError as exc:
+        return False, f"transport error: {exc!r}"
+    try:
+        body = r.json()
+    except ValueError:
+        return False, f"non-JSON response (HTTP {r.status_code})"
+    ok = bool(body.get("ok"))
+    msg = body.get("stderr") or body.get("stdout") or ""
+    return ok, str(msg).strip()[:500]
+
+
 def pil_image_to_jpeg_bytes(img) -> bytes:
     """Encode a PIL image to JPEG for transport. Quality 95 is plenty —
     the encoder pads + resizes to 518² anyway, so any compression artefact

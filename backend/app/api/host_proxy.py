@@ -23,11 +23,17 @@ from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from video_explorer_common.config import Settings, get_settings
-from video_explorer_common.db.models import JobKind, JobStatus, ProcessingJob, Video
+from video_explorer_common.db.models import (
+    JobKind,
+    JobStatus,
+    ProcessingJob,
+    Video,
+    WorkerHeartbeat,
+)
 from video_explorer_common.db.session import async_session
 from video_explorer_common.log import get_logger
 
@@ -82,6 +88,58 @@ def _ensure_enabled(settings: Settings = Depends(get_settings)) -> Settings:
     return settings
 
 
+def _parse_worker_id(worker_id: str) -> tuple[str, int | None]:
+    """Worker IDs are ``host/<hostname>/<pid>`` per scripts/proxy_worker_host.py.
+
+    Returns (host, pid) — host falls back to the raw worker_id if the format
+    diverges; pid is None if it can't be parsed.
+    """
+    parts = worker_id.split("/", 2)
+    if len(parts) == 3 and parts[0] == "host":
+        host = parts[1] or worker_id
+        try:
+            pid: int | None = int(parts[2])
+        except ValueError:
+            pid = None
+        return host, pid
+    return worker_id, None
+
+
+async def _touch_heartbeat(session: AsyncSession, worker_id: str) -> None:
+    """Upsert a ``worker_kind='proxy'`` heartbeat for this host.
+
+    Called on every ``/claim`` so the host worker shows up as alive in
+    ``/api/workers/status`` and the Settings page without needing a
+    separate ``/heartbeat`` endpoint — claims happen every few seconds when
+    idle, well within the 60s freshness window.
+    """
+    host, pid = _parse_worker_id(worker_id)
+    now = _utcnow()
+    existing = await session.execute(
+        select(WorkerHeartbeat)
+        .where(WorkerHeartbeat.worker_kind == "proxy")
+        .where(WorkerHeartbeat.host == host)
+    )
+    row = existing.scalar_one_or_none()
+    info = '{"encoder": "h264_videotoolbox"}'
+    if row is None:
+        session.add(
+            WorkerHeartbeat(
+                worker_kind="proxy",
+                host=host,
+                pid=pid,
+                started_at=now,
+                last_seen_at=now,
+                info=info,
+            )
+        )
+    else:
+        row.last_seen_at = now
+        if pid is not None:
+            row.pid = pid
+        row.info = info
+
+
 @router.post("/reconcile-stale", response_model=ReconcileStaleResponse)
 async def reconcile_stale(
     body: ReconcileStaleRequest,
@@ -120,6 +178,7 @@ async def claim(
     _: Settings = Depends(_ensure_enabled),
     session: AsyncSession = Depends(async_session),
 ) -> ClaimResponse | Response:
+    await _touch_heartbeat(session, body.worker_id)
     res = await session.execute(
         _CLAIM_PROXY_SQL, {"worker_id": body.worker_id, "now": _utcnow()}
     )

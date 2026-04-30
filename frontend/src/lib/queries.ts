@@ -911,6 +911,34 @@ export function useWorkersStatus() {
 }
 
 /**
+ * Drives the start/stop/restart buttons in the Settings panel. Backend
+ * routes the call through the host vision worker's launchctl shim, so a
+ * dead vision worker can't be revived from the UI — falls through with an
+ * error message the panel surfaces inline.
+ */
+export function useControlWorker() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      kind,
+      action,
+    }: {
+      kind: "proxy_worker" | "vision_worker";
+      action: "start" | "stop" | "restart";
+    }) =>
+      api.post<{ ok: boolean; message: string }>(
+        `/api/workers/${kind}/${action}`,
+        {},
+      ),
+    onSuccess: () => {
+      // Heartbeat freshness window is 60s; without an immediate refetch
+      // the pill would lag for up to a full poll interval.
+      queryClient.invalidateQueries({ queryKey: ["workers", "status"] });
+    },
+  });
+}
+
+/**
  * Per-job-kind backfill progress — drives the persistent banner that
  * tells the investigator "12 of 47 videos done" while a heavy ingest
  * tier (currently vision; later transcription) churns through pre-

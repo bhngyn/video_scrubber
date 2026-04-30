@@ -508,6 +508,9 @@ def _start_query_server():
                 self.wfile.write(msg)
 
         def do_POST(self) -> None:  # noqa: N802
+            if self.path == "/launchctl":
+                self._handle_launchctl()
+                return
             if self.path != "/embed-image":
                 self.send_error(404)
                 return
@@ -543,6 +546,93 @@ def _start_query_server():
             self.send_header("X-Embed-Ms", str(ms))
             self.end_headers()
             self.wfile.write(emb)
+
+        # Settings panel calls this to start/stop/restart launchd-managed
+        # workers. We're already a host process running as the user, so we
+        # have the right privileges; the backend (in Docker) doesn't.
+        # Allowed services map 1:1 to the plists scripts/install_*_launchd.sh
+        # write into ~/Library/LaunchAgents/.
+        _ALLOWED_SERVICES = {"proxy-worker", "vision-worker"}
+        _ALLOWED_ACTIONS = {"start", "stop", "restart"}
+
+        def _handle_launchctl(self) -> None:
+            length = int(self.headers.get("Content-Length") or 0)
+            if length <= 0 or length > 4096:
+                self.send_error(400, "missing or oversized body")
+                return
+            try:
+                body = json.loads(self.rfile.read(length))
+                service = body["service"]
+                action = body["action"]
+            except (ValueError, KeyError, TypeError):
+                self.send_error(400, "expected JSON {service, action}")
+                return
+            if (
+                service not in self._ALLOWED_SERVICES
+                or action not in self._ALLOWED_ACTIONS
+            ):
+                self.send_error(400, "invalid service or action")
+                return
+
+            label = f"com.video-explorer.{service}"
+            uid = os.getuid()
+            target = f"gui/{uid}/{label}"
+            plist = os.path.expanduser(
+                f"~/Library/LaunchAgents/{label}.plist"
+            )
+
+            # Sequencing: stop / restart both send SIGTERM. The proxy
+            # worker has a SIGINT/SIGTERM handler that finishes the
+            # current job before exiting (scripts/proxy_worker_host.py),
+            # so an in-flight encode isn't lost. Restart relies on the
+            # plist's KeepAlive=true to bring the worker back; stop uses
+            # bootout to keep it down until the user clicks Start.
+            if action == "start":
+                if not os.path.exists(plist):
+                    self._launchctl_response(
+                        500, False, "", f"plist missing: {plist}"
+                    )
+                    return
+                cmd = ["launchctl", "bootstrap", f"gui/{uid}", plist]
+            elif action == "stop":
+                cmd = ["launchctl", "bootout", target]
+            else:  # restart
+                cmd = ["launchctl", "kickstart", "-k", target]
+
+            import subprocess
+
+            try:
+                proc = subprocess.run(
+                    cmd, capture_output=True, text=True, timeout=10
+                )
+            except subprocess.TimeoutExpired as exc:
+                self._launchctl_response(500, False, "", f"timeout: {exc}")
+                return
+            stdout = (proc.stdout or "")[:1000]
+            stderr = (proc.stderr or "")[:1000]
+            ok = proc.returncode == 0
+            # bootstrap fails with "service already loaded" if the plist
+            # is already bootstrapped — treat as success since the user's
+            # intent ("be running") is satisfied.
+            if (
+                action == "start"
+                and not ok
+                and "already loaded" in (stderr + stdout).lower()
+            ):
+                ok = True
+            self._launchctl_response(200 if ok else 500, ok, stdout, stderr)
+
+        def _launchctl_response(
+            self, status_code: int, ok: bool, stdout: str, stderr: str
+        ) -> None:
+            payload = json.dumps(
+                {"ok": ok, "stdout": stdout, "stderr": stderr}
+            ).encode("utf-8")
+            self.send_response(status_code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
 
     try:
         server = ThreadingHTTPServer((QUERY_HOST, QUERY_PORT), _Handler)

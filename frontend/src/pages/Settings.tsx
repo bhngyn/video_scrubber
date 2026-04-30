@@ -19,6 +19,7 @@ import { CategoryGlyph } from "@/components/CategoryGlyph";
 import { Field, TextInput } from "@/components/Field";
 import { IconPicker } from "@/components/IconPicker";
 import { Modal } from "@/components/Modal";
+import { ProxyAccelerationSection } from "@/components/ProxyAccelerationSection";
 import { VisionAccelerationSection } from "@/components/VisionAccelerationSection";
 import { ApiError } from "@/lib/api";
 import { cn } from "@/lib/cn";
@@ -52,11 +53,14 @@ export default function Settings() {
         <header className="mb-6">
           <h1 className="text-2xl font-semibold">Settings</h1>
           <p className="text-sm text-ink-tertiary mt-1">
-            Customise the marker palette your investigators pick from.
+            Worker liveness, proxy storage, and the marker palette your
+            investigators pick from.
           </p>
         </header>
 
         <VisionAccelerationSection />
+
+        <ProxyAccelerationSection />
 
         <StorageSection />
 
