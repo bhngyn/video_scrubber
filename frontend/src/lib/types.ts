@@ -223,6 +223,23 @@ export interface DetectionSummary {
   by_class: DetectionSummaryEntry[];
 }
 
+/** Audio-cross-correlation sync candidate between two videos in an incident. */
+export interface AudioSyncCandidate {
+  video_a_id: string;
+  video_b_id: string;
+  offset_seconds: number;
+  offset_frames: number;
+  confidence: number;
+}
+
+export interface AudioSyncCandidates {
+  incident_id: string;
+  threshold: number;
+  elapsed_ms: number;
+  videos_with_waveform: number;
+  candidates: AudioSyncCandidate[];
+}
+
 export type JobStatus = "pending" | "processing" | "ready" | "failed";
 
 export type JobKind =

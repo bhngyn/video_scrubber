@@ -10,6 +10,7 @@ from video_explorer_common.db.session import get_engine
 from video_explorer_common.log import configure_logging, get_logger
 
 from app.api.assemblies import router as assemblies_router
+from app.api.audio_sync import router as audio_sync_router
 from app.api.diag import router as diag_router
 from app.api.duplicates import router as duplicates_router
 from app.api.export import router as export_router
@@ -84,6 +85,7 @@ def create_app() -> FastAPI:
     app.include_router(assemblies_router, prefix="/api")
     app.include_router(scene_matches_router, prefix="/api")
     app.include_router(phash_search_router, prefix="/api")
+    app.include_router(audio_sync_router, prefix="/api")
     app.include_router(duplicates_router, prefix="/api")
     app.include_router(vision_status_router, prefix="/api")
     app.include_router(visual_search_router, prefix="/api")
