@@ -137,8 +137,8 @@ export interface LaneMark {
   moment_id: string;
   start_seconds: number;
   end_seconds: number;
-  /** Mean Hamming distance for this witness, lower = more confident. Drives mark opacity. */
-  distance: number;
+  /** Mean cosine similarity for this witness, higher = more confident. Drives mark opacity. */
+  similarity: number;
 }
 
 /** Project moments onto a section's lanes. Each witness contributes one mark
@@ -160,7 +160,7 @@ export function projectMomentsToSection(
         moment_id: moment.id,
         start_seconds: w.start_seconds,
         end_seconds: w.end_seconds,
-        distance: w.mean_distance,
+        similarity: w.mean_similarity,
       });
       out.set(lane.video_id, arr);
     }

@@ -1,8 +1,15 @@
-"""Tests for the cross-video scene-match suggestion service + endpoint."""
+"""Tests for the cross-video scene-match suggestion service + endpoint.
+
+The service computes cosine similarity over DINOv2 frame embeddings. The
+fixtures here construct simple, hand-rolled L2-normalized vectors so we can
+control exactly which sample pairs are "the same scene" without depending
+on the real encoder.
+"""
 from __future__ import annotations
 
 from datetime import datetime, timezone
 
+import numpy as np
 import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -10,45 +17,36 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from video_explorer_common.db.models import (
     Incident,
     Video,
-    VideoPhash,
+    VideoFrameEmbedding,
     new_id,
-    phash_to_signed64,
 )
+from video_explorer_common.vision import DEFAULT_ENCODER, embedding_dim
 
 from app.services.scene_matches import (
-    DEFAULT_HAMMING_THRESHOLD,
-    _popcount64_for_tests,
+    DEFAULT_COSINE_THRESHOLD,
     compute_incident_scene_matches,
 )
 
 
-def _to_signed64(unsigned: int) -> int:
-    """Test alias for the on-disk signed-64 encoding."""
-    return phash_to_signed64(unsigned)
+_DIM = embedding_dim(DEFAULT_ENCODER)
 
 
-# ---------------------------------------------------------------------------
-# popcount
-# ---------------------------------------------------------------------------
+def _vec(seed: int, *, jitter: float = 0.0) -> bytes:
+    """Build a deterministic L2-normalized float32-LE embedding blob.
 
-
-def test_popcount_zero_and_full():
-    assert _popcount64_for_tests([0]) == [0]
-    assert _popcount64_for_tests([(1 << 64) - 1]) == [64]
-
-
-def test_popcount_known_values():
-    # 0b1, 0b11, 0b111, ...
-    inputs = [(1 << k) - 1 for k in range(0, 65)]
-    expected = list(range(0, 65))
-    assert _popcount64_for_tests(inputs) == expected
-
-
-def test_popcount_xor_distance_symmetric():
-    # Two hashes differing by exactly N bits → popcount(xor) == N.
-    a = 0xDEADBEEFCAFEBABE
-    b = a ^ 0x000000000000000F  # flip 4 bits
-    assert _popcount64_for_tests([a ^ b])[0] == 4
+    ``seed`` picks the direction (so different seeds → different scenes).
+    ``jitter`` adds small Gaussian noise so two "near identical" frames
+    don't have a degenerate cosine of exactly 1.0 — a more realistic stand-in
+    for real-encoder output.
+    """
+    rng = np.random.default_rng(seed)
+    v = rng.standard_normal(_DIM).astype(np.float32)
+    if jitter:
+        v = v + rng.standard_normal(_DIM).astype(np.float32) * jitter
+    n = float(np.linalg.norm(v))
+    if n > 0:
+        v = v / n
+    return v.astype("<f4").tobytes()
 
 
 # ---------------------------------------------------------------------------
@@ -94,13 +92,23 @@ async def _seed_incident(
         return inc.id, ids
 
 
-async def _seed_phashes(
+async def _seed_embeddings(
     sm: async_sessionmaker[AsyncSession],
-    rows: list[tuple[str, int, float, int]],
+    rows: list[tuple[str, int, float, bytes]],
+    *,
+    encoder: str = DEFAULT_ENCODER,
 ) -> None:
     async with sm() as s:
-        for vid, frame, secs, ph in rows:
-            s.add(VideoPhash(video_id=vid, frame_number=frame, seconds=secs, phash=ph))
+        for vid, frame, secs, emb in rows:
+            s.add(
+                VideoFrameEmbedding(
+                    video_id=vid,
+                    frame_number=frame,
+                    seconds=secs,
+                    encoder=encoder,
+                    embedding=emb,
+                )
+            )
         await s.commit()
 
 
@@ -109,7 +117,7 @@ async def test_no_matches_when_only_one_video(
     sessionmaker_: async_sessionmaker[AsyncSession],
 ):
     inc, vids = await _seed_incident(sessionmaker_, n_videos=1)
-    await _seed_phashes(sessionmaker_, [(vids[0], 0, 0.0, _to_signed64(0xDEAD))])
+    await _seed_embeddings(sessionmaker_, [(vids[0], 0, 0.0, _vec(1))])
     async with sessionmaker_() as s:
         out = await compute_incident_scene_matches(s, inc)
     assert out.total_pairs == 0
@@ -117,38 +125,42 @@ async def test_no_matches_when_only_one_video(
 
 
 @pytest.mark.asyncio
-async def test_identical_hashes_match(
+async def test_identical_embeddings_match(
     sessionmaker_: async_sessionmaker[AsyncSession],
 ):
     inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
-    h = _to_signed64(0xDEADBEEFCAFEBABE)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (b, 0, 0.0, h),
+    e = _vec(7)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (b, 0, 0.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert out.total_pairs == 1
     assert len(out.groups) == 1
     grp = out.groups[0]
     assert {grp.video_a_id, grp.video_b_id} == {a, b}
-    assert grp.pairs[0].distance == 0
+    # Identical L2-normalized vectors → cosine 1.0 (modulo float32 noise).
+    assert grp.pairs[0].similarity == pytest.approx(1.0, abs=1e-5)
 
 
 @pytest.mark.asyncio
 async def test_threshold_filters_distant_pairs(
     sessionmaker_: async_sessionmaker[AsyncSession],
 ):
+    """A loose threshold lets weakly-similar vectors through; a tight one doesn't.
+
+    Same base direction with a noticeable jitter gives a moderate cosine
+    (well below 1.0 but well above 0.5), so a threshold of 0.5 passes and
+    a threshold of 0.99 doesn't."""
     inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
-    base = 0xAAAAAAAAAAAAAAAA
-    far = base ^ 0xFFFFFFFFFFFFFFFF  # 64-bit distance
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, _to_signed64(base)),
-        (b, 0, 0.0, _to_signed64(far)),
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, _vec(11)),
+        (b, 0, 0.0, _vec(11, jitter=0.5)),
     ])
     async with sessionmaker_() as s:
-        loose = await compute_incident_scene_matches(s, inc, threshold=64)
-        tight = await compute_incident_scene_matches(s, inc, threshold=10)
+        loose = await compute_incident_scene_matches(s, inc, threshold=0.5)
+        tight = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert loose.total_pairs == 1
     assert tight.total_pairs == 0
 
@@ -166,17 +178,17 @@ async def test_adjacent_matches_collapse_into_band(
     which UUID happens to sort first.
     """
     inc, [v_early, v_late] = await _seed_incident(sessionmaker_, n_videos=2)
-    h = _to_signed64(0x1234567812345678)
-    await _seed_phashes(sessionmaker_, [
-        (v_early, 0, 0.0, h),
-        (v_early, 30, 1.0, h),
-        (v_early, 60, 2.0, h),
-        (v_late, 1800, 60.0, h),
-        (v_late, 1830, 61.0, h),
-        (v_late, 1860, 62.0, h),
+    e = _vec(99)
+    await _seed_embeddings(sessionmaker_, [
+        (v_early, 0, 0.0, e),
+        (v_early, 30, 1.0, e),
+        (v_early, 60, 2.0, e),
+        (v_late, 1800, 60.0, e),
+        (v_late, 1830, 61.0, e),
+        (v_late, 1860, 62.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert out.total_pairs == 1
     grp = out.groups[0]
     pair = grp.pairs[0]
@@ -208,17 +220,17 @@ async def test_bridge_pair_fuses_two_clusters(
     leaving exactly one band 0–4s ↔ 60–64s.
     """
     inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
-    h = _to_signed64(0xCAFEBABEDEADBEEF)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (a, 60, 2.0, h),
-        (a, 120, 4.0, h),
-        (b, 1800, 60.0, h),
-        (b, 1860, 62.0, h),
-        (b, 1920, 64.0, h),
+    e = _vec(123)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (a, 60, 2.0, e),
+        (a, 120, 4.0, e),
+        (b, 1800, 60.0, e),
+        (b, 1860, 62.0, e),
+        (b, 1920, 64.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert out.total_pairs == 1, (
         "Bridge pair must fuse the two clusters; "
         f"got {out.total_pairs} bands"
@@ -231,15 +243,15 @@ async def test_non_adjacent_matches_stay_separate(
 ):
     """A 30s gap in sample seconds must NOT merge into one band."""
     inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
-    h = _to_signed64(0xBEEFBEEFBEEFBEEF)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (a, 900, 30.0, h),
-        (b, 0, 0.0, h),
-        (b, 900, 30.0, h),
+    e = _vec(321)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (a, 900, 30.0, e),
+        (b, 0, 0.0, e),
+        (b, 900, 30.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     pairs = out.groups[0].pairs
     assert len(pairs) >= 2  # 0s↔0s, 30s↔30s; cross-pairs may add more
     # Each band has start==end (single sample) since no adjacency.
@@ -259,20 +271,20 @@ async def test_same_hash_videos_excluded(
 ):
     """Two videos with identical original_hash are skipped from scene-matches.
 
-    Without the filter this would produce one perfect-match group (distance 0)
-    that the user has no use for — they want to see cross-camera correlations,
-    not their own re-uploads."""
+    Without the filter this would produce one perfect-match group (similarity
+    1.0) that the user has no use for — they want to see cross-camera
+    correlations, not their own re-uploads."""
     same = "a" * 64  # any non-null SHA-256-shaped string works
     inc, [a, b] = await _seed_incident(
         sessionmaker_, n_videos=2, hashes=[same, same]
     )
-    h = _to_signed64(0xCAFEBABEDEADBEEF)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (b, 0, 0.0, h),
+    e = _vec(456)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (b, 0, 0.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert out.total_pairs == 0
     assert out.groups == []
 
@@ -290,14 +302,14 @@ async def test_dup_plus_distinct_video_returns_only_distinct_pairs(
     inc, [a, b, c] = await _seed_incident(
         sessionmaker_, n_videos=3, hashes=[dup, dup, distinct]
     )
-    h = _to_signed64(0xFEEDFACEFEEDFACE)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (b, 0, 0.0, h),
-        (c, 0, 0.0, h),
+    e = _vec(789)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (b, 0, 0.0, e),
+        (c, 0, 0.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     pair_keys = {frozenset({g.video_a_id, g.video_b_id}) for g in out.groups}
     assert frozenset({a, b}) not in pair_keys, "dupe pair must not appear"
     assert frozenset({a, c}) in pair_keys
@@ -315,14 +327,36 @@ async def test_null_hash_pairs_still_match(
     inc, [a, b] = await _seed_incident(
         sessionmaker_, n_videos=2, hashes=[None, None]
     )
-    h = _to_signed64(0x1122334411223344)
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, h),
-        (b, 0, 0.0, h),
+    e = _vec(1011)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+        (b, 0, 0.0, e),
     ])
     async with sessionmaker_() as s:
-        out = await compute_incident_scene_matches(s, inc, threshold=0)
+        out = await compute_incident_scene_matches(s, inc, threshold=0.99)
     assert out.total_pairs == 1
+
+
+@pytest.mark.asyncio
+async def test_encoder_filter_skips_other_encoder_rows(
+    sessionmaker_: async_sessionmaker[AsyncSession],
+):
+    """Embeddings written by a different encoder must not pair against rows
+    from the active encoder — bytes are not comparable across encoders."""
+    inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
+    e = _vec(2)
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, e),
+    ], encoder=DEFAULT_ENCODER)
+    # Same vector under a different encoder name.
+    await _seed_embeddings(
+        sessionmaker_,
+        [(b, 0, 0.0, e)],
+        encoder="some_other_encoder",
+    )
+    async with sessionmaker_() as s:
+        out = await compute_incident_scene_matches(s, inc, threshold=0.0)
+    assert out.total_pairs == 0
 
 
 # ---------------------------------------------------------------------------
@@ -337,7 +371,7 @@ async def test_endpoint_returns_404_for_unknown_incident(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_endpoint_returns_empty_for_incident_with_no_phashes(
+async def test_endpoint_returns_empty_for_incident_with_no_embeddings(
     client: AsyncClient,
     sessionmaker_: async_sessionmaker[AsyncSession],
 ):
@@ -346,7 +380,7 @@ async def test_endpoint_returns_empty_for_incident_with_no_phashes(
     assert res.status_code == 200
     body = res.json()
     assert body["incident_id"] == inc
-    assert body["threshold"] == DEFAULT_HAMMING_THRESHOLD
+    assert body["threshold"] == DEFAULT_COSINE_THRESHOLD
     assert body["total_pairs"] == 0
     assert body["groups"] == []
 
@@ -356,20 +390,25 @@ async def test_endpoint_accepts_threshold_query(
     client: AsyncClient,
     sessionmaker_: async_sessionmaker[AsyncSession],
 ):
+    """A loose query threshold passes a moderately-similar pair; a tight
+    threshold rejects it. Same base direction + jitter gives a predictable
+    cosine well above 0.5 and well below 1.0."""
     inc, [a, b] = await _seed_incident(sessionmaker_, n_videos=2)
-    base = _to_signed64(0xAAAAAAAAAAAAAAAA)
-    near = _to_signed64(0xAAAAAAAAAAAAAAAB)  # distance 1
-    await _seed_phashes(sessionmaker_, [
-        (a, 0, 0.0, base),
-        (b, 0, 0.0, near),
+    await _seed_embeddings(sessionmaker_, [
+        (a, 0, 0.0, _vec(50)),
+        (b, 0, 0.0, _vec(50, jitter=0.5)),
     ])
-    # threshold=0 → no match
-    res0 = await client.get(f"/api/incidents/{inc}/scene-matches?threshold=0")
-    assert res0.status_code == 200
-    assert res0.json()["total_pairs"] == 0
-    # threshold=1 → match
-    res1 = await client.get(f"/api/incidents/{inc}/scene-matches?threshold=1")
-    assert res1.status_code == 200
-    body1 = res1.json()
-    assert body1["total_pairs"] == 1
-    assert body1["groups"][0]["pairs"][0]["distance"] == 1
+    # threshold=0.99 → no match (jittered pair sits below 0.99).
+    res_tight = await client.get(
+        f"/api/incidents/{inc}/scene-matches?threshold=0.99"
+    )
+    assert res_tight.status_code == 200
+    assert res_tight.json()["total_pairs"] == 0
+    # threshold=0.5 → match passes (jittered pair sits well above 0.5).
+    res_loose = await client.get(
+        f"/api/incidents/{inc}/scene-matches?threshold=0.5"
+    )
+    assert res_loose.status_code == 200
+    body = res_loose.json()
+    assert body["total_pairs"] == 1
+    assert "similarity" in body["groups"][0]["pairs"][0]

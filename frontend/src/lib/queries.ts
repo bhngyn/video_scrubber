@@ -290,6 +290,23 @@ export function useUpdateSyncMember(groupId: string) {
   });
 }
 
+export function useBatchUpdateSyncMembers(groupId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: async (updates: { id: string; offset_frames: number }[]) =>
+      Promise.allSettled(
+        updates.map((u) =>
+          api.patch<SyncMemberRead>(`/api/sync-members/${u.id}`, {
+            offset_frames: u.offset_frames,
+          }),
+        ),
+      ),
+    onSettled: () => {
+      qc.invalidateQueries({ queryKey: k.syncGroup(groupId) });
+    },
+  });
+}
+
 // ---------------------------------------------------------------------------
 // Assemblies
 // ---------------------------------------------------------------------------
@@ -662,26 +679,27 @@ export function useIncidentJobsLive(
 }
 
 // ---------------------------------------------------------------------------
-// Cross-video scene-match suggestions (perceptual-hash similarity)
+// Cross-video scene-match suggestions (DINOv2 cosine similarity)
 // ---------------------------------------------------------------------------
 
 /**
- * Fetches the perceptual-hash scene-match suggestions for an incident.
+ * Fetches the cross-video scene-match suggestions for an incident.
  *
- * The query is cheap server-side (load all hashes into NumPy, brute-force
- * Hamming distance) but its result depends on every video's ``phash`` job
- * having completed. ``useIncidentJobsLive`` invalidates this query whenever
- * any video's ``phash`` flips to ``ready``, so the strip refreshes within
- * one SSE tick of the last peer landing. The 60s ``staleTime`` is just the
- * fallback when SSE drops.
+ * The backend runs all-pairs cosine similarity over DINOv2 frame embeddings
+ * (``video_frame_embeddings`` table, written by the ``vision`` ingest job).
+ * Sub-second via NumPy BLAS at single-investigator scale. The query depends
+ * on every video's ``vision`` job having completed; ``useIncidentJobsLive``
+ * invalidates this key whenever any video's ``vision`` flips to ``ready``,
+ * so the UI refreshes within one SSE tick of the last peer landing. The 60s
+ * ``staleTime`` is the fallback when SSE drops.
  *
- * The ``threshold`` param (Hamming distance, 0–64) is included in the query
- * key so the Moments tab's slider re-fetches without invalidating prior
+ * The ``threshold`` param (cosine 0..1, higher = stronger) is included in
+ * the query key so the chip's slider re-fetches without invalidating prior
  * results — switching back to a previously-viewed threshold is instant.
  */
 export function useIncidentSceneMatches(
   incidentId: string,
-  threshold: number = 10,
+  threshold: number = 0.85,
   options?: { enabled?: boolean },
 ) {
   return useQuery({

@@ -15,8 +15,10 @@
  *
  * Hidden when:
  *   - The incident has only this one video (no peers to match against), or
- *   - The phash job for this video is still pending, or
+ *   - The vision job for this video is still pending, or
  *   - There are zero matches.
+ *
+ * Matches come from DINOv2 cosine similarity over frame embeddings.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
@@ -61,7 +63,7 @@ interface ProjectedBand {
   otherStartSeconds: number;
   otherEndFrame: number;
   otherEndSeconds: number;
-  distance: number;
+  similarity: number;
 }
 
 function projectBandsForVideo(
@@ -106,7 +108,7 @@ function projectPair(
     otherStartSeconds: isA ? p.b_start_seconds : p.a_start_seconds,
     otherEndFrame: isA ? p.b_end_frame : p.a_end_frame,
     otherEndSeconds: isA ? p.b_end_seconds : p.a_end_seconds,
-    distance: p.distance,
+    similarity: p.similarity,
   };
 }
 
@@ -139,18 +141,18 @@ export function MatchSummary({
     })),
   });
 
-  const ownPhashReady = ownJobs.some(
-    (j) => j.kind === "phash" && j.status === "ready",
+  const ownVisionReady = ownJobs.some(
+    (j) => j.kind === "vision" && j.status === "ready",
   );
-  const ownPhashFailed = ownJobs.some(
-    (j) => j.kind === "phash" && j.status === "failed",
+  const ownVisionFailed = ownJobs.some(
+    (j) => j.kind === "vision" && j.status === "failed",
   );
   const peersAllReady = peerVideoIds.every((_pid, i) => {
     const jobs = peerJobsList[i]?.data ?? [];
-    return jobs.some((j) => j.kind === "phash" && j.status === "ready");
+    return jobs.some((j) => j.kind === "vision" && j.status === "ready");
   });
   const anyPeerFailed = peerJobsList.some((entry) =>
-    (entry.data ?? []).some((j) => j.kind === "phash" && j.status === "failed"),
+    (entry.data ?? []).some((j) => j.kind === "vision" && j.status === "failed"),
   );
 
   const bands = useMemo(
@@ -173,13 +175,13 @@ export function MatchSummary({
   }, [bands, durationSeconds]);
 
   if (peerVideoIds.length === 0) return null;
-  if (ownPhashFailed) return null;
-  if (!ownPhashReady || !peersAllReady) {
+  if (ownVisionFailed) return null;
+  if (!ownVisionReady || !peersAllReady) {
     // Show one combined "computing…" hint until *every* clip in the incident
-    // has its phash row populated; otherwise the strip would lie about
-    // coverage in the gap between this video finishing and the last peer.
-    // ``anyPeerFailed`` doesn't block: a failed peer just won't contribute
-    // matches; we still render whatever's available from the rest.
+    // has its vision (DINOv2) embedding populated; otherwise the strip would
+    // lie about coverage in the gap between this video finishing and the
+    // last peer. ``anyPeerFailed`` doesn't block: a failed peer just won't
+    // contribute matches; we still render whatever's available from the rest.
     if (!anyPeerFailed) {
       return (
         <div className="text-xs text-ink-tertiary inline-flex items-center gap-1.5">
@@ -303,7 +305,7 @@ function ComparisonDrawer({
   bands,
   onClose,
 }: ComparisonDrawerProps) {
-  const sorted = [...bands].sort((a, b) => a.distance - b.distance);
+  const sorted = [...bands].sort((a, b) => b.similarity - a.similarity);
   return (
     <div className="border border-border rounded-md bg-card overflow-hidden">
       <div className="flex items-center justify-between px-3 py-2 border-b border-border bg-panel">
@@ -324,8 +326,8 @@ function ComparisonDrawer({
         </button>
       </div>
       <div className="px-3 py-2 text-[10px] text-ink-tertiary border-b border-border">
-        Lower Hamming distance = more similar. Distances above ~10 may include
-        false positives — verify visually before acting.
+        Higher cosine similarity = more similar. Below ~0.7 may include false
+        positives — verify visually before acting.
       </div>
       <ul className="divide-y divide-border">
         {sorted.map((b) => (
@@ -416,7 +418,7 @@ function ComparisonRow({
       </div>
 
       <div className="text-[10px] text-ink-tertiary self-center sm:self-end font-mono shrink-0">
-        distance {band.distance}
+        similarity {band.similarity.toFixed(2)}
       </div>
     </li>
   );

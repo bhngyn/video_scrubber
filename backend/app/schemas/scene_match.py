@@ -6,9 +6,11 @@ from pydantic import BaseModel, Field
 class SceneMatchPair(BaseModel):
     """One contiguous match band between two videos.
 
-    A "band" collapses adjacent same-pair hashes into a frame range so the UI
+    A "band" collapses adjacent same-pair matches into a frame range so the UI
     isn't drowned in per-frame matches when two clips share a long static
     moment. ``a_start_*``/``a_end_*`` reference video A; same for B.
+    ``similarity`` is cosine similarity over DINOv2 frame embeddings,
+    0.0–1.0, higher = stronger.
     """
 
     a_start_frame: int
@@ -19,7 +21,7 @@ class SceneMatchPair(BaseModel):
     b_start_seconds: float
     b_end_frame: int
     b_end_seconds: float
-    distance: int = Field(..., ge=0, le=64)
+    similarity: float = Field(..., ge=0.0, le=1.0)
 
 
 class SceneMatchGroup(BaseModel):
@@ -32,6 +34,6 @@ class SceneMatchGroup(BaseModel):
 
 class IncidentSceneMatches(BaseModel):
     incident_id: str
-    threshold: int
+    threshold: float
     total_pairs: int
     groups: list[SceneMatchGroup]

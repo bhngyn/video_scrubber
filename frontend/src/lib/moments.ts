@@ -2,25 +2,25 @@
  * Moments — the central UI primitive for the Case Board.
  *
  * The backend returns pairwise scene-match bands (video A frames ↔ video B
- * frames, with a Hamming distance per band). A "moment" is the transitive
- * closure of those bands across every video: an event in the world witnessed
- * from N angles, however the API serialises the data.
+ * frames, with a cosine ``similarity`` per band). A "moment" is the
+ * transitive closure of those bands across every video: an event in the
+ * world witnessed from N angles, however the API serialises the data.
  *
- * Two phash bands belong to the same moment when:
+ * Two scene-match bands belong to the same moment when:
  *   - They share a video, AND
  *   - Their frame ranges overlap (or touch within `MERGE_GAP_FRAMES`).
  *
  * Example. The API returns:
- *   (V1[100..120], V2[80..100], distance 4)
- *   (V1[110..130], V3[200..220], distance 6)
- *   (V2[600..620], V4[10..30],   distance 5)
+ *   (V1[100..120], V2[80..100], similarity 0.92)
+ *   (V1[110..130], V3[200..220], similarity 0.88)
+ *   (V2[600..620], V4[10..30],   similarity 0.90)
  *
  * Moment 1 has witnesses V1[100..130], V2[80..100], V3[200..220].
  * Moment 2 has witnesses V2[600..620], V4[10..30].
  *
  * The output is sorted by witness count (more cameras first), then by mean
- * distance (lower / more confident first). Each witness's frame range is the
- * union of every band that contributed to it.
+ * similarity (higher / more confident first). Each witness's frame range is
+ * the union of every band that contributed to it.
  */
 import type { IncidentSceneMatches, VideoRead } from "./types";
 
@@ -36,8 +36,8 @@ export interface MomentWitness {
   end_frame: number;
   start_seconds: number;
   end_seconds: number;
-  /** Mean distance of bands that contributed to this witness, lower = more confident. */
-  mean_distance: number;
+  /** Mean cosine similarity of bands that contributed to this witness, higher = more confident. */
+  mean_similarity: number;
   /** How many of the moment's bands referenced this video (proxy for "how strong is this witness"). */
   band_count: number;
 }
@@ -48,8 +48,8 @@ export interface Moment {
   witnesses: MomentWitness[];
   witness_count: number;
   band_count: number;
-  /** Mean Hamming distance across every band in the moment. Lower = stronger match. */
-  mean_distance: number;
+  /** Mean cosine similarity across every band in the moment. Higher = stronger match. */
+  mean_similarity: number;
   /** Length in frames of the longest witness — useful for "is this just a flash, or an extended scene?" */
   longest_witness_frames: number;
   /** First (smallest) start_seconds across all witnesses — used as a sort tie-breaker and as the
@@ -64,7 +64,7 @@ interface Band {
   end_frame: number;
   start_seconds: number;
   end_seconds: number;
-  distance: number;
+  similarity: number;
   /** Pair id; bands from the same SceneMatchPair share this id and start unioned. */
   pair_id: number;
 }
@@ -90,7 +90,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
         end_frame: pair.a_end_frame,
         start_seconds: pair.a_start_seconds,
         end_seconds: pair.a_end_seconds,
-        distance: pair.distance,
+        similarity: pair.similarity,
         pair_id: pid,
       });
       bands.push({
@@ -99,7 +99,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
         end_frame: pair.b_end_frame,
         start_seconds: pair.b_start_seconds,
         end_seconds: pair.b_end_seconds,
-        distance: pair.distance,
+        similarity: pair.similarity,
         pair_id: pid,
       });
     }
@@ -151,18 +151,18 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
   const moments: Moment[] = [];
   for (const idxs of byRoot.values()) {
     const witnessByVideo = new Map<string, MomentWitness>();
-    let totalDistance = 0;
+    let totalSimilarity = 0;
     for (const i of idxs) {
       const b = bands[i];
-      totalDistance += b.distance;
+      totalSimilarity += b.similarity;
       const w = witnessByVideo.get(b.video_id);
       if (w) {
         w.start_frame = Math.min(w.start_frame, b.start_frame);
         w.end_frame = Math.max(w.end_frame, b.end_frame);
         w.start_seconds = Math.min(w.start_seconds, b.start_seconds);
         w.end_seconds = Math.max(w.end_seconds, b.end_seconds);
-        w.mean_distance =
-          (w.mean_distance * w.band_count + b.distance) / (w.band_count + 1);
+        w.mean_similarity =
+          (w.mean_similarity * w.band_count + b.similarity) / (w.band_count + 1);
         w.band_count += 1;
       } else {
         witnessByVideo.set(b.video_id, {
@@ -171,7 +171,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
           end_frame: b.end_frame,
           start_seconds: b.start_seconds,
           end_seconds: b.end_seconds,
-          mean_distance: b.distance,
+          mean_similarity: b.similarity,
           band_count: 1,
         });
       }
@@ -179,7 +179,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
     const witnesses = [...witnessByVideo.values()].sort(
       (a, b) => a.start_seconds - b.start_seconds,
     );
-    const meanDistance = totalDistance / idxs.length;
+    const meanSimilarity = totalSimilarity / idxs.length;
     const longest = Math.max(
       ...witnesses.map((w) => w.end_frame - w.start_frame),
     );
@@ -189,7 +189,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
       witnesses,
       witness_count: witnesses.length,
       band_count: idxs.length,
-      mean_distance: meanDistance,
+      mean_similarity: meanSimilarity,
       longest_witness_frames: longest,
       representative_seconds: representative,
     });
@@ -197,7 +197,7 @@ export function computeMoments(payload: IncidentSceneMatches): Moment[] {
 
   moments.sort((a, b) => {
     if (a.witness_count !== b.witness_count) return b.witness_count - a.witness_count;
-    if (a.mean_distance !== b.mean_distance) return a.mean_distance - b.mean_distance;
+    if (a.mean_similarity !== b.mean_similarity) return b.mean_similarity - a.mean_similarity;
     return a.representative_seconds - b.representative_seconds;
   });
 
@@ -216,17 +216,19 @@ function momentId(witnesses: MomentWitness[], representative: number): string {
 }
 
 /** A moment passes the "auto-suggest sync group" filter when it has multiple
- *  witnesses, a tight mean distance, and a long-enough band — short enough to be
- *  a moving body, but not a single flash. */
+ *  witnesses, a tight mean similarity, and a long-enough band — short enough
+ *  to be a moving body, but not a single flash. */
 export interface AutoSyncFilter {
   minWitnessCount: number;
-  maxMeanDistance: number;
+  minMeanSimilarity: number;
   minBandSeconds: number;
 }
 
 export const DEFAULT_AUTO_SYNC: AutoSyncFilter = {
   minWitnessCount: 2,
-  maxMeanDistance: 6,
+  // Tight cosine — auto-suggest only the strongest matches. Investigators
+  // can still inspect-and-save weaker matches manually from the Scenes tab.
+  minMeanSimilarity: 0.9,
   minBandSeconds: 3,
 };
 
@@ -236,7 +238,7 @@ export function isAutoSyncCandidate(
   filter: AutoSyncFilter = DEFAULT_AUTO_SYNC,
 ): boolean {
   if (moment.witness_count < filter.minWitnessCount) return false;
-  if (moment.mean_distance > filter.maxMeanDistance) return false;
+  if (moment.mean_similarity < filter.minMeanSimilarity) return false;
   // Use the longest witness for "band length" since shorter witnesses are
   // probably partial captures of the same event.
   const longest = moment.witnesses.reduce<{ frames: number; fps: number }>(

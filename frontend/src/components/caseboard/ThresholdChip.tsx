@@ -1,29 +1,36 @@
 /**
- * Workspace-header chip exposing the phash similarity threshold (0-20 of
- * 64-bit Hamming distance) used by every scene-matching surface in the
- * Case Board: timeline marks, Scenes list, suggested-scene banner,
- * inspectors. Lives in the header so it's reachable no matter which tab
- * the investigator is on — primary control for "loose vs strict" scene
- * matching.
+ * Workspace-header chip exposing the cosine similarity threshold (0.5–1.0
+ * over DINOv2 frame embeddings) used by every scene-matching surface in
+ * the workspace: master-timeline marks, Scenes list, suggested-scene banner,
+ * inspectors, Mark mode's SceneMatchStrip, Compose's draft-from-scene.
+ *
+ * Lives in the header so it's reachable no matter which mode/tab the
+ * investigator is on — primary control for "loose vs strict" scene matching.
+ * Visibility is gated by the parent (`WorkspaceLayout`); the chip's *value*
+ * stays global even when the chip is hidden.
  *
  * Local draft → 200 ms debounce before committing to the store, so a slider
- * drag from 0→20 doesn't fire 20 backend NumPy brute-forces. Same pattern
- * the in-tab slider used; centralising it here lets us delete that copy.
+ * drag from 0.5→1.0 doesn't fire 50 backend re-fetches.
  */
 import { useEffect, useRef, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
-import { useCaseBoardSelection } from "@/store/caseBoardSelection";
+import {
+  MAX_THRESHOLD,
+  MIN_THRESHOLD,
+  useCaseBoardSelection,
+} from "@/store/caseBoardSelection";
 import { cn } from "@/lib/cn";
 
-const MIN = 0;
-const MAX = 20;
-
 function thresholdLabel(value: number): string {
-  if (value <= 4) return "tight";
-  if (value <= 8) return "balanced";
-  if (value <= 14) return "loose";
+  if (value >= 0.95) return "tight";
+  if (value >= 0.85) return "balanced";
+  if (value >= 0.7) return "loose";
   return "very loose";
+}
+
+function formatSim(value: number): string {
+  return value.toFixed(2);
 }
 
 export function ThresholdChip() {
@@ -74,12 +81,12 @@ export function ThresholdChip() {
         aria-expanded={open}
       >
         <span className="uppercase tracking-wider text-[10px] text-ink-tertiary">
-          match
+          scene match
         </span>
         <span className="font-tabular text-ink-primary">
           {thresholdLabel(value)}
         </span>
-        <span className="font-tabular text-ink-tertiary">Δ{value}</span>
+        <span className="font-tabular text-ink-tertiary">≥{formatSim(value)}</span>
         <ChevronDown size={11} className="text-ink-tertiary" />
       </button>
       {open && (
@@ -99,24 +106,27 @@ export function ThresholdChip() {
           </p>
           <div className="mt-3 flex items-center gap-2">
             <span className="text-prose-xs text-ink-tertiary uppercase tracking-wider text-[10px]">
-              tight
+              loose
             </span>
             <input
               type="range"
-              min={MIN}
-              max={MAX}
+              min={MIN_THRESHOLD}
+              max={MAX_THRESHOLD}
+              step={0.01}
               value={draft}
               onChange={(e) => setDraft(Number(e.target.value))}
               className="flex-1 accent-accent"
               aria-label="Scene-match similarity threshold"
             />
             <span className="text-prose-xs text-ink-tertiary uppercase tracking-wider text-[10px]">
-              loose
+              tight
             </span>
           </div>
           <div className="mt-1.5 flex items-baseline justify-between text-prose-xs">
             <span className="text-ink-tertiary">{thresholdLabel(draft)}</span>
-            <span className="font-tabular text-ink-secondary">Δ{draft}</span>
+            <span className="font-tabular text-ink-secondary">
+              ≥{formatSim(draft)}
+            </span>
           </div>
         </div>
       )}

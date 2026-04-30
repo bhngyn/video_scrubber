@@ -1,13 +1,14 @@
 /**
- * Quiet strip of phash matches for the current playhead, mounted under the
- * player on Video Review.
+ * Quiet strip of scene matches for the current playhead, mounted under the
+ * player on Mark mode.
  *
  * The strip auto-hides when there are no matches for the current playhead
  * frame so it doesn't sit empty. Shift-click on a thumb opens the multi-angle
  * player (orchestrated via `useCaseBoardSelection`'s `multiAngleMomentId`).
  *
- * Sourced from the same `useIncidentSceneMatches` query the Case Board uses,
- * so opening a video page after browsing the Moments tab is instant.
+ * Sourced from the same `useIncidentSceneMatches` query the workspace uses,
+ * so opening Mark after browsing the Scenes tab is instant. Matches come
+ * from DINOv2 cosine similarity over frame embeddings.
  */
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
@@ -36,7 +37,7 @@ interface MatchView {
   frame: number;
   seconds: number;
   fps: number;
-  distance: number;
+  similarity: number;
   momentId: string;
 }
 
@@ -69,7 +70,7 @@ export function SceneMatchStrip({ incidentId, videoId }: SceneMatchStripProps) {
     for (const moment of moments) {
       const here = moment.witnesses.find((w) => w.video_id === videoId);
       if (!here) continue;
-      // Allow a small tolerance — phash bands can be slightly mis-aligned
+      // Allow a small tolerance — sample bands can be slightly mis-aligned
       // relative to the user's playhead at scrub speed.
       if (playhead < here.start_frame - 30 || playhead > here.end_frame + 30) {
         continue;
@@ -82,13 +83,13 @@ export function SceneMatchStrip({ incidentId, videoId }: SceneMatchStripProps) {
           frame: w.start_frame,
           seconds: w.start_seconds,
           fps: fpsByVideo.get(w.video_id) ?? 30,
-          distance: Math.round(w.mean_distance),
+          similarity: w.mean_similarity,
           momentId: moment.id,
         });
       }
     }
-    // Most-confident first; cap.
-    out.sort((a, b) => a.distance - b.distance);
+    // Most-confident first (higher similarity = stronger); cap.
+    out.sort((a, b) => b.similarity - a.similarity);
     return out.slice(0, MAX_THUMBS);
   }, [moments, videoId, playhead, videos]);
 
@@ -123,7 +124,7 @@ export function SceneMatchStrip({ incidentId, videoId }: SceneMatchStripProps) {
               <span className="block max-w-[200px]">
                 <span className="block truncate">{m.filename}</span>
                 <span className="block text-ink-tertiary font-tabular">
-                  {formatTimecode(m.seconds)} · Δ{m.distance}
+                  {formatTimecode(m.seconds)} · ≥{m.similarity.toFixed(2)}
                 </span>
               </span>
             }
@@ -147,7 +148,7 @@ export function SceneMatchStrip({ incidentId, videoId }: SceneMatchStripProps) {
                 width={THUMB_W}
               />
               <ConfidencePip
-                distance={m.distance}
+                similarity={m.similarity}
                 className="absolute top-1 right-1"
               />
             </button>
@@ -158,17 +159,17 @@ export function SceneMatchStrip({ incidentId, videoId }: SceneMatchStripProps) {
   );
 }
 
-/** Solid dot at low distance (≤4), hollow at higher. Used identically in
- *  the Moments list so the language is consistent across surfaces. */
+/** Solid dot at high similarity (≥0.95), hollow at lower. Used identically
+ *  in the Scenes list so the language is consistent across surfaces. */
 export function ConfidencePip({
-  distance,
+  similarity,
   className,
 }: {
-  distance: number;
+  similarity: number;
   className?: string;
 }) {
-  const tight = distance <= 4;
-  const moderate = distance <= 8;
+  const tight = similarity >= 0.95;
+  const moderate = similarity >= 0.85;
   return (
     <span
       className={cn(
@@ -178,7 +179,7 @@ export function ConfidencePip({
         !tight && !moderate && "bg-transparent border-ink-tertiary",
         className,
       )}
-      title={`Hamming distance ${distance}`}
+      title={`Cosine similarity ${similarity.toFixed(2)}`}
     />
   );
 }

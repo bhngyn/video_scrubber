@@ -626,12 +626,12 @@ export interface AssemblySegmentUpdate {
 }
 
 // ---------------------------------------------------------------------------
-// Cross-video scene-match suggestions (perceptual-hash similarity)
+// Cross-video scene-match suggestions (DINOv2 cosine similarity)
 // ---------------------------------------------------------------------------
 
 /** One band of similarity between two clips, with (collapsed) frame ranges
- *  on each side. ``distance`` is Hamming distance over the 64-bit pHash —
- *  lower = more similar. 0 = byte-identical hashes. */
+ *  on each side. ``similarity`` is cosine similarity over DINOv2 frame
+ *  embeddings — 0..1, higher = stronger. 1.0 = identical frames. */
 export interface SceneMatchPair {
   a_start_frame: number;
   a_start_seconds: number;
@@ -641,7 +641,7 @@ export interface SceneMatchPair {
   b_start_seconds: number;
   b_end_frame: number;
   b_end_seconds: number;
-  distance: number;
+  similarity: number;
 }
 
 export interface SceneMatchGroup {

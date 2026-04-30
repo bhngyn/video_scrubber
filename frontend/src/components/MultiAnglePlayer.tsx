@@ -241,7 +241,7 @@ export function MultiAnglePlayer({
               </span>
               <span className="text-prose-xs text-ink-tertiary">
                 {angles.length} {angles.length === 1 ? "angle" : "angles"} ·
-                Δ{Math.round(moment.mean_distance)} mean distance
+                mean similarity {moment.mean_similarity.toFixed(2)}
               </span>
             </div>
             <Dialog.Close

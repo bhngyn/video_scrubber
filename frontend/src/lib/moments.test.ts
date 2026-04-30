@@ -11,13 +11,13 @@ function payload(
   groups: Array<{
     a: string;
     b: string;
-    pairs: Array<{ a: [number, number]; b: [number, number]; d: number }>;
+    pairs: Array<{ a: [number, number]; b: [number, number]; s: number }>;
   }>,
   fps = 30,
 ): IncidentSceneMatches {
   return {
     incident_id: "inc-1",
-    threshold: 10,
+    threshold: 0.85,
     total_pairs: groups.reduce((n, g) => n + g.pairs.length, 0),
     groups: groups.map((g) => ({
       video_a_id: g.a,
@@ -31,7 +31,7 @@ function payload(
         b_end_frame: p.b[1],
         b_start_seconds: p.b[0] / fps,
         b_end_seconds: p.b[1] / fps,
-        distance: p.d,
+        similarity: p.s,
       })),
     })),
   };
@@ -45,8 +45,8 @@ describe("computeMoments", () => {
   it("creates one moment per pair when bands don't share videos", () => {
     const m = computeMoments(
       payload([
-        { a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], d: 4 }] },
-        { a: "v3", b: "v4", pairs: [{ a: [100, 110], b: [500, 510], d: 5 }] },
+        { a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], s: 0.92 }] },
+        { a: "v3", b: "v4", pairs: [{ a: [100, 110], b: [500, 510], s: 0.9 }] },
       ]),
     );
     expect(m.length).toBe(2);
@@ -59,8 +59,8 @@ describe("computeMoments", () => {
     // contain v1, v2, v3 as three witnesses.
     const m = computeMoments(
       payload([
-        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], d: 4 }] },
-        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], d: 6 }] },
+        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], s: 0.92 }] },
+        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], s: 0.88 }] },
       ]),
     );
     expect(m.length).toBe(1);
@@ -77,21 +77,21 @@ describe("computeMoments", () => {
   it("does not merge non-overlapping bands on the same video", () => {
     const m = computeMoments(
       payload([
-        { a: "v1", b: "v2", pairs: [{ a: [100, 110], b: [10, 20], d: 4 }] },
-        { a: "v1", b: "v3", pairs: [{ a: [5000, 5020], b: [200, 220], d: 5 }] },
+        { a: "v1", b: "v2", pairs: [{ a: [100, 110], b: [10, 20], s: 0.92 }] },
+        { a: "v1", b: "v3", pairs: [{ a: [5000, 5020], b: [200, 220], s: 0.9 }] },
       ]),
     );
     expect(m.length).toBe(2);
   });
 
-  it("sorts moments by witness count desc then mean distance asc", () => {
+  it("sorts moments by witness count desc then mean similarity desc", () => {
     const m = computeMoments(
       payload([
-        // 2-witness moment, distance 8.
-        { a: "v9", b: "v10", pairs: [{ a: [0, 10], b: [200, 210], d: 8 }] },
-        // 3-witness moment, distance 4 — should sort first.
-        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], d: 4 }] },
-        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], d: 4 }] },
+        // 2-witness moment, similarity 0.84.
+        { a: "v9", b: "v10", pairs: [{ a: [0, 10], b: [200, 210], s: 0.84 }] },
+        // 3-witness moment, similarity 0.92 — should sort first.
+        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], s: 0.92 }] },
+        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], s: 0.92 }] },
       ]),
     );
     expect(m[0].witness_count).toBe(3);
@@ -103,8 +103,8 @@ describe("computeMoments", () => {
     // under the 30-frame threshold, so the moment should unify.
     const m = computeMoments(
       payload([
-        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [10, 30], d: 4 }] },
-        { a: "v1", b: "v3", pairs: [{ a: [140, 160], b: [50, 70], d: 5 }] },
+        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [10, 30], s: 0.92 }] },
+        { a: "v1", b: "v3", pairs: [{ a: [140, 160], b: [50, 70], s: 0.9 }] },
       ]),
     );
     expect(m.length).toBe(1);
@@ -113,22 +113,22 @@ describe("computeMoments", () => {
     expect(v1.end_frame).toBe(160);
   });
 
-  it("computes mean distance across the moment", () => {
+  it("computes mean similarity across the moment", () => {
     const m = computeMoments(
       payload([
-        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], d: 4 }] },
-        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], d: 8 }] },
+        { a: "v1", b: "v2", pairs: [{ a: [100, 120], b: [80, 100], s: 0.92 }] },
+        { a: "v1", b: "v3", pairs: [{ a: [110, 130], b: [200, 220], s: 0.84 }] },
       ]),
     );
-    expect(m[0].mean_distance).toBe(6);
+    expect(m[0].mean_similarity).toBeCloseTo(0.88, 5);
   });
 
   it("computes a stable id given the same input", () => {
     const a = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], d: 4 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], s: 0.92 }] }]),
     );
     const b = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], d: 4 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [10, 20], b: [50, 60], s: 0.92 }] }]),
     );
     expect(a[0].id).toBe(b[0].id);
   });
@@ -137,7 +137,7 @@ describe("computeMoments", () => {
 describe("isAutoSyncCandidate", () => {
   it("rejects single-witness moments", () => {
     const moment = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [0, 30], d: 0 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [0, 30], s: 1.0 }] }]),
     )[0];
     moment.witnesses = [moment.witnesses[0]];
     moment.witness_count = 1;
@@ -145,9 +145,9 @@ describe("isAutoSyncCandidate", () => {
     expect(isAutoSyncCandidate(moment, fps)).toBe(false);
   });
 
-  it("rejects high-distance moments even when witnesses align", () => {
+  it("rejects low-similarity moments even when witnesses align", () => {
     const moment = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 300], b: [0, 300], d: 12 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 300], b: [0, 300], s: 0.7 }] }]),
     )[0];
     const fps = new Map([
       ["v1", 30],
@@ -159,8 +159,8 @@ describe("isAutoSyncCandidate", () => {
   it("accepts a tight, multi-witness, ≥3-second moment", () => {
     const moment = computeMoments(
       payload([
-        // 30 fps, 90-frame band = 3.0 seconds, distance 4 (≤ 6 default cap).
-        { a: "v1", b: "v2", pairs: [{ a: [0, 90], b: [0, 90], d: 4 }] },
+        // 30 fps, 90-frame band = 3.0 seconds, similarity 0.95 (≥ 0.9 default cap).
+        { a: "v1", b: "v2", pairs: [{ a: [0, 90], b: [0, 90], s: 0.95 }] },
       ]),
     )[0];
     const fps = new Map([
@@ -174,7 +174,7 @@ describe("isAutoSyncCandidate", () => {
 describe("syncOffsetsForMoment", () => {
   it("gives the reference witness offset 0", () => {
     const moment = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [60, 90], d: 0 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [60, 90], s: 1.0 }] }]),
     )[0];
     const offsets = syncOffsetsForMoment(
       moment,
@@ -192,7 +192,7 @@ describe("syncOffsetsForMoment", () => {
     // 60 (= second 2). To align them on a 30 fps master timeline, v2 should
     // start 60 frames *earlier* on the master. Offset = -60.
     const moment = computeMoments(
-      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [60, 90], d: 0 }] }]),
+      payload([{ a: "v1", b: "v2", pairs: [{ a: [0, 30], b: [60, 90], s: 1.0 }] }]),
     )[0];
     const offsets = syncOffsetsForMoment(
       moment,

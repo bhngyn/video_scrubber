@@ -1,13 +1,15 @@
 """Cross-incident reverse search over every stored ``video_phashes`` row.
 
-Same numpy popcount trick as ``scene_matches.py`` — the difference is the
-query: instead of all-pairs within one incident, we have a single query
-hash and rank every stored hash against it.
+Brute-force XOR + popcount over a uint64 NumPy array. Sub-second well past
+the v1 scale (50 incidents × 50 videos × 600 hashes ≈ 1.5M XORs,
+microseconds in NumPy). Defer a BK-tree or LSH index until the brute-force
+is shown insufficient.
 
-Performance posture mirrors scene_matches: brute-force over a uint64
-NumPy array is sub-second well past the v1 scale (50 incidents × 50
-videos × 600 hashes ≈ 1.5M XORs, microseconds in NumPy). Defer a BK-tree
-or LSH index until the brute-force is shown insufficient.
+Note that the cross-camera *scene-match* service moved from phash to DINOv2
+cosine; this endpoint stayed on phash because the input here is a single
+hash uploaded by the user (e.g. from an external image), not a pair of
+videos to compare. Phash is the right tool for "is this exact frame
+anywhere in the library?", which is what this endpoint answers.
 
 Empty library / nothing-found cases return an empty ``hits`` list — never
 404. Callers distinguish "we searched and found nothing" from "we couldn't
@@ -29,7 +31,23 @@ from video_explorer_common.db.models import (
 )
 
 from app.schemas.phash_search import PhashSearchHit, PhashSearchResults
-from app.services.scene_matches import _popcount64
+
+
+def _popcount64(arr: np.ndarray) -> np.ndarray:
+    """Vectorised 64-bit popcount on a uint64 array.
+
+    Uses the SWAR trick (popcount(2-bit), then 4-bit, then 8-bit, etc.) so we
+    don't need ``np.unpackbits`` (which would 8x the memory).
+    """
+    a = arr.astype(np.uint64, copy=True)
+    m1 = np.uint64(0x5555555555555555)
+    m2 = np.uint64(0x3333333333333333)
+    m4 = np.uint64(0x0F0F0F0F0F0F0F0F)
+    h01 = np.uint64(0x0101010101010101)
+    a = a - ((a >> np.uint64(1)) & m1)
+    a = (a & m2) + ((a >> np.uint64(2)) & m2)
+    a = (a + (a >> np.uint64(4))) & m4
+    return ((a * h01) >> np.uint64(56)).astype(np.int32)
 
 
 # Default rank cutoff. Tuned to the same imagehash.phash @ 64-bit shape as

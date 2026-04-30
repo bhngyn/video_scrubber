@@ -375,7 +375,7 @@ function LaneRow({
               const w = Math.max(2, me - ms);
               const isHover = hoverMomentId === mark.moment_id;
               const isSelected = selectedMomentId === mark.moment_id;
-              const intensity = Math.max(0.25, 1 - mark.distance / 16);
+              const intensity = Math.max(0.25, mark.similarity);
               const opacity = isSelected ? 1 : isHover ? 0.85 : intensity * 0.5;
               return (
                 <div
@@ -392,7 +392,7 @@ function LaneRow({
                     e.stopPropagation();
                     useCaseBoardSelection.getState().selectMoment(mark.moment_id);
                   }}
-                  title={`Moment · Δ${Math.round(mark.distance)}`}
+                  title={`Moment · ${Math.round(mark.similarity * 100)}%`}
                 />
               );
             })}

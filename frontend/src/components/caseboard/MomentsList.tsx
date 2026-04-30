@@ -1,8 +1,8 @@
 /**
- * Scenes tab content. Each row is a phash cluster — one matching scene
- * captured by N cameras (similar shot, similar framing, similar moment in
- * time). Multi-thumbnail strip on the left; confidence pip + witness
- * count + duration on the right.
+ * Scenes tab content. Each row is one matching scene captured by N cameras
+ * (similar shot, similar framing, similar moment in time), surfaced via
+ * DINOv2 cosine similarity over frame embeddings. Multi-thumbnail strip on
+ * the left; confidence pip + witness count + duration on the right.
  *
  * The similarity threshold lives globally in the workspace header
  * (`ThresholdChip`) and drives this query plus the master-timeline marks
@@ -57,7 +57,7 @@ export function MomentsList({ incidentId }: MomentsListProps) {
             </span>
           </div>
           <span className="text-prose-xs text-ink-tertiary font-tabular">
-            Δ{threshold}
+            ≥{threshold.toFixed(2)}
           </span>
         </div>
         <div className="text-prose-xs text-ink-tertiary mt-1.5">
@@ -69,11 +69,11 @@ export function MomentsList({ incidentId }: MomentsListProps) {
       </div>
       {moments.length === 0 && (
         <div className="px-6 py-12 text-center text-prose-sm text-ink-tertiary">
-          No matching scenes at this similarity (Δ{threshold}).
+          No matching scenes at this similarity (≥{threshold.toFixed(2)}).
           <br />
           {scene
             ? "Loosen the similarity in the header to see weaker matches."
-            : "Waiting for the phash job to complete on each video."}
+            : "Waiting for the vision job to complete on each video."}
         </div>
       )}
       <ul className="flex-1 overflow-y-auto">
@@ -126,7 +126,7 @@ export function MomentsList({ incidentId }: MomentsListProps) {
                   </div>
                 </div>
                 <div className="flex flex-col items-end gap-1 shrink-0">
-                  <ConfidencePip distance={Math.round(moment.mean_distance)} />
+                  <ConfidencePip similarity={moment.mean_similarity} />
                   <span className="text-[10px] text-ink-tertiary font-tabular">
                     {durationLabel(moment)}
                   </span>

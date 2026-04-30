@@ -26,7 +26,7 @@ function witness(
     end_frame: endFrame,
     start_seconds: startFrame / fps,
     end_seconds: endFrame / fps,
-    mean_distance: 4,
+    mean_similarity: 0.92,
     band_count: 1,
   };
 }
@@ -41,7 +41,7 @@ function moment(witnesses: MomentWitness[]): Moment {
     witnesses,
     witness_count: witnesses.length,
     band_count: witnesses.length,
-    mean_distance: 4,
+    mean_similarity: 0.92,
     longest_witness_frames: longest,
     representative_seconds: witnesses[0]?.start_seconds ?? 0,
   };

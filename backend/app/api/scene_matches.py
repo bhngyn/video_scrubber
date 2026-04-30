@@ -9,7 +9,7 @@ from video_explorer_common.log import get_logger
 
 from app.schemas.scene_match import IncidentSceneMatches
 from app.services.scene_matches import (
-    DEFAULT_HAMMING_THRESHOLD,
+    DEFAULT_COSINE_THRESHOLD,
     compute_incident_scene_matches,
 )
 
@@ -24,11 +24,14 @@ log = get_logger("backend.scene_matches")
 )
 async def get_incident_scene_matches(
     incident_id: str,
-    threshold: int = Query(
-        DEFAULT_HAMMING_THRESHOLD,
-        ge=0,
-        le=64,
-        description="Max Hamming distance (0–64) for a pair to count as a match.",
+    threshold: float = Query(
+        DEFAULT_COSINE_THRESHOLD,
+        ge=0.0,
+        le=1.0,
+        description=(
+            "Minimum cosine similarity (0.0–1.0) for a frame pair to count "
+            "as a match. Higher = stronger required similarity."
+        ),
     ),
     session: AsyncSession = Depends(async_session),
 ) -> IncidentSceneMatches:

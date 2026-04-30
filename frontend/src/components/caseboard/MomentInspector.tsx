@@ -87,12 +87,12 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
             <span className="text-prose-xl text-ink-primary font-tabular">
               {formatTimecode(moment.representative_seconds)}
             </span>
-            <ConfidencePip distance={Math.round(moment.mean_distance)} />
+            <ConfidencePip similarity={moment.mean_similarity} />
           </div>
           <div className="mt-1 text-prose-xs text-ink-tertiary">
             <span className="font-tabular">{moment.witness_count}</span>{" "}
             cameras captured this scene · mean similarity{" "}
-            <span className="font-tabular">Δ{Math.round(moment.mean_distance)}</span>
+            <span className="font-tabular">{moment.mean_similarity.toFixed(2)}</span>
           </div>
         </div>
         <button
@@ -128,7 +128,7 @@ export function MomentInspector({ incidentId, moment }: MomentInspectorProps) {
                 </div>
                 <div className="text-prose-xs text-ink-tertiary font-tabular">
                   {formatFrameLabel(w.start_frame)} → {formatFrameLabel(w.end_frame)}{" "}
-                  · Δ{Math.round(w.mean_distance)}
+                  · ≥{w.mean_similarity.toFixed(2)}
                 </div>
               </div>
               <Button

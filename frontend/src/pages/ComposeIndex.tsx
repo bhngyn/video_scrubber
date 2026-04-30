@@ -76,7 +76,7 @@ export default function ComposeIndex() {
     return [...moments].sort(
       (a, b) =>
         b.witness_count - a.witness_count ||
-        a.mean_distance - b.mean_distance,
+        b.mean_similarity - a.mean_similarity,
     )[0];
   }, [moments]);
 

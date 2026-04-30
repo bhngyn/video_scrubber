@@ -38,8 +38,11 @@ interface CaseBoardSelectionState {
   hoverMomentId: string | null;
   setHoverMoment: (id: string | null) => void;
 
-  // Threshold for the scene-match query. Lives here so the slider in the
-  // Moments tab can drive the master timeline's mark density too.
+  // Threshold for the scene-match query. Cosine similarity 0..1 over DINOv2
+  // frame embeddings — higher = stronger required similarity. Lives here so
+  // the slider in the Scenes tab can drive the master timeline's mark
+  // density too. Renders only in modes/tabs that surface scene matches
+  // (Browse Timeline/Scenes, Mark, Compose); the value is global regardless.
   threshold: number;
   setThreshold: (n: number) => void;
 
@@ -49,7 +52,12 @@ interface CaseBoardSelectionState {
   closeMultiAngle: () => void;
 }
 
-export const DEFAULT_THRESHOLD = 10;
+/** Default cosine similarity for the scene-match service. Tuned for "same
+ *  scene" on DINOv2 ViT-S/14 — see the matching constant in
+ *  ``backend/app/services/scene_matches.py``. */
+export const DEFAULT_THRESHOLD = 0.85;
+export const MIN_THRESHOLD = 0.5;
+export const MAX_THRESHOLD = 1.0;
 
 export const useCaseBoardSelection = create<CaseBoardSelectionState>((set) => ({
   tab: "timeline",
@@ -88,7 +96,8 @@ export const useCaseBoardSelection = create<CaseBoardSelectionState>((set) => ({
   setHoverMoment: (id) => set({ hoverMomentId: id }),
 
   threshold: DEFAULT_THRESHOLD,
-  setThreshold: (n) => set({ threshold: Math.max(0, Math.min(64, Math.round(n))) }),
+  setThreshold: (n) =>
+    set({ threshold: Math.max(MIN_THRESHOLD, Math.min(MAX_THRESHOLD, n)) }),
 
   multiAngleMomentId: null,
   openMultiAngle: (id) => set({ multiAngleMomentId: id }),

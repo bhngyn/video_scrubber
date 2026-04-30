@@ -1,30 +1,44 @@
-"""Cross-video scene-match suggestions via perceptual-hash Hamming distance.
+"""Cross-video scene-match suggestions via DINOv2 cosine similarity.
 
 Match flow:
-    1. Load every ``video_phashes`` row for the incident's videos.
-    2. Build a ``uint64`` NumPy array of hashes + parallel arrays for
-       ``video_id`` (as int8 index) and ``seconds``.
-    3. For each unordered pair of videos in the incident, all-pairs XOR +
-       popcount; take the entries below ``threshold``.
-    4. Collapse adjacent same-pair matches (consecutive samples on both A and
-       B side) into bands. The phash sampling is per-second, so adjacency in
-       sample index ⇒ adjacency in seconds.
+    1. Load every ``video_frame_embeddings`` row for the incident's videos
+       (filtered to ``DEFAULT_ENCODER`` so bytes are comparable).
+    2. Stack each video's embeddings into an ``(n, dim)`` ``float32`` matrix.
+    3. For each unordered pair of videos in the incident, all-pairs cosine
+       via ``mat_a @ mat_b.T``; embeddings are L2-normalized at write time
+       (see ``video_explorer_common.vision.encoder``) so the dot product *is*
+       the cosine similarity.
+    4. Keep entries at or above ``threshold`` (cosine 0..1, higher = stronger).
+    5. Collapse adjacent same-pair matches (within ``BAND_GAP_S``) into bands.
+       The band-collapse logic is shared with the old phash service: it tracks
+       a ``min`` value per band as "strongest match in the band", so we feed
+       it ``1 - cos`` internally and convert back to ``similarity = 1 - dist``
+       at the wire boundary.
 
-Matching is brute-force in NumPy. At 50 videos × 600 hashes (worst case for
-v1) = 30k entries, that's ~450M XORs, sub-second on any modern CPU. Skip the
-BK-tree until we have evidence we need it.
+Earlier versions of this service used 64-bit DCT phash + Hamming distance.
+That's fast and storage-cheap but fails on different camera angles of the
+same scene — exactly the cross-camera investigator use case. DINOv2
+embeddings are robust to viewpoint, so this swap is what makes
+multi-angle matching reliable. Phash is still used for cross-incident
+reverse search (`/phash-search`) and exact-near-duplicate detection — it
+just doesn't drive scene matching anymore.
+
+Matching is brute-force in NumPy. At ~50 videos × 600 samples × 384 dims
+that's ~30k vectors and ~1225 pair-matrices of (~600×600) cosine values —
+sub-second via BLAS gemm on Apple Silicon. Skip FAISS / HNSW until we have
+evidence we need it.
 """
 from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import Iterable
 
 import numpy as np
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from video_explorer_common.db.models import Video, VideoPhash, phash_to_unsigned64
+from video_explorer_common.db.models import Video, VideoFrameEmbedding
+from video_explorer_common.vision import DEFAULT_ENCODER, embedding_dim
 
 from app.schemas.scene_match import (
     IncidentSceneMatches,
@@ -33,14 +47,17 @@ from app.schemas.scene_match import (
 )
 
 
-# Default threshold tuned for imagehash.phash @ 64 bits. Below ~10 the false-
-# positive rate is low; above ~14 you start picking up matches that humans
-# wouldn't agree with. Investigators verify visually so we err loose.
-DEFAULT_HAMMING_THRESHOLD = 10
+# Default cosine threshold tuned for "same scene" on DINOv2 ViT-S/14. Above
+# 0.95 you get tight near-duplicate matches; below 0.7 the false-positive
+# rate climbs as semantically-similar but distinct shots sneak in. 0.85 is
+# the balanced default; the slider exposes 0.5–1.0 so investigators can
+# loosen for cross-angle matches or tighten for near-identical frames.
+DEFAULT_COSINE_THRESHOLD = 0.85
 
 # Sample adjacency tolerance (in seconds) for collapsing per-frame matches
-# into bands. The phash sampler emits at integer-second buckets, so two
-# samples within ``BAND_GAP_S`` of each other are treated as the same band.
+# into bands. The vision sampler emits at the same positions as the phash
+# sampler (motion-driven + every-10s floor), so two samples within
+# ``BAND_GAP_S`` of each other are treated as the same band.
 BAND_GAP_S = 2.0
 
 
@@ -49,24 +66,6 @@ class _Sample:
     video_id: str
     frame_number: int
     seconds: float
-    phash: int  # signed 64-bit as stored
-
-
-def _popcount64(arr: np.ndarray) -> np.ndarray:
-    """Vectorised 64-bit popcount on a uint64 array.
-
-    Uses the SWAR trick (popcount(2-bit), then 4-bit, then 8-bit, etc.) so we
-    don't need ``np.unpackbits`` (which would 8x the memory).
-    """
-    a = arr.astype(np.uint64, copy=True)
-    m1 = np.uint64(0x5555555555555555)
-    m2 = np.uint64(0x3333333333333333)
-    m4 = np.uint64(0x0F0F0F0F0F0F0F0F)
-    h01 = np.uint64(0x0101010101010101)
-    a = a - ((a >> np.uint64(1)) & m1)
-    a = (a & m2) + ((a >> np.uint64(2)) & m2)
-    a = (a + (a >> np.uint64(4))) & m4
-    return ((a * h01) >> np.uint64(56)).astype(np.int32)
 
 
 def _band_contains_point(band: dict, a_secs: float, b_secs: float) -> bool:
@@ -85,7 +84,7 @@ def _extend_band(
     a_secs: float,
     b_frame: int,
     b_secs: float,
-    dist: int,
+    dist: float,
 ) -> None:
     if a_secs < band["a_start_secs"]:
         band["a_start_secs"] = a_secs
@@ -119,7 +118,7 @@ def _merge_two_bands(target: dict, other: dict) -> None:
 
 
 def _collapse_bands(
-    raw: list[tuple[int, int, int, float, int, float, int]],
+    raw: list[tuple[int, int, int, float, int, float, float]],
 ) -> list[SceneMatchPair]:
     """Collapse per-sample matches into bands.
 
@@ -134,9 +133,11 @@ def _collapse_bands(
     should fuse. Greedy first-match-wins gets bridges wrong — we explicitly
     fuse all touched bands and then absorb the new pair into the union.
 
-    Input rows: ``(a_idx, b_idx, a_frame, a_seconds, b_frame, b_seconds, dist)``.
-    Callers pre-sort by ``(a_seconds, b_seconds)`` so band insertion is
-    stable across runs.
+    Input rows: ``(a_idx, b_idx, a_frame, a_seconds, b_frame, b_seconds, dist)``
+    where ``dist`` is ``1 - cosine`` (so lower = stronger, like the old phash
+    Hamming). Callers pre-sort by ``(a_seconds, b_seconds)`` so band insertion
+    is stable across runs. Output ``SceneMatchPair`` records the wire-side
+    ``similarity = 1 - dist``.
     """
     if not raw:
         return []
@@ -179,24 +180,53 @@ def _collapse_bands(
             b_start_seconds=round(b["b_start_secs"], 3),
             b_end_frame=b["b_end_frame"],
             b_end_seconds=round(b["b_end_secs"], 3),
-            distance=int(b["distance"]),
+            similarity=max(0.0, min(1.0, 1.0 - float(b["distance"]))),
         )
         for b in bands
     ]
+
+
+def _stack_blobs(blobs: list[bytes], dim: int) -> np.ndarray:
+    """Stack a sequence of float32-LE byte blobs into an ``(N, dim)`` array.
+
+    Embeddings produced by the worker / host worker are already L2-normalized
+    and in float32 LE, so we copy them straight into the matrix. A row whose
+    blob isn't exactly ``dim`` floats was written by a different encoder
+    build — silently zero the row rather than corrupt the matrix; the
+    ``encoder`` filter on the SELECT should keep these out, so this is
+    belt-and-suspenders.
+    """
+    if not blobs:
+        return np.zeros((0, dim), dtype=np.float32)
+    out = np.empty((len(blobs), dim), dtype=np.float32)
+    for i, b in enumerate(blobs):
+        arr = np.frombuffer(b, dtype="<f4")
+        if arr.size != dim:
+            out[i] = 0.0
+        else:
+            out[i] = arr
+    return out
 
 
 async def compute_incident_scene_matches(
     session: AsyncSession,
     incident_id: str,
     *,
-    threshold: int = DEFAULT_HAMMING_THRESHOLD,
+    threshold: float = DEFAULT_COSINE_THRESHOLD,
+    encoder: str = DEFAULT_ENCODER,
 ) -> IncidentSceneMatches:
     """Compute all cross-video scene matches for one incident.
 
     Pairs of videos whose ``original_hash`` is identical are skipped — they're
     re-uploads of the same source file, not different angles, and they'd
     swamp the moments list with trivially-perfect matches (every floor sample
-    pairs at distance 0). Use the ``/duplicates`` endpoint for finding those.
+    pairs at similarity 1.0). Use the ``/duplicates`` endpoint for finding
+    those.
+
+    Embeddings are filtered by ``encoder`` because bytes are only comparable
+    within a single encoder version. If the deployment ever swaps encoders
+    mid-flight (e.g. ViT-S/14 → ViT-B/14), pre-encoder rows silently won't
+    pair with post-encoder rows until the worker rebackfills.
     """
     # Load id + hash for every video in the incident.
     video_rows = await session.execute(
@@ -210,9 +240,18 @@ async def compute_incident_scene_matches(
         )
 
     res = await session.execute(
-        select(VideoPhash.video_id, VideoPhash.frame_number, VideoPhash.seconds, VideoPhash.phash)
-        .where(VideoPhash.video_id.in_(video_ids))
-        .order_by(VideoPhash.video_id.asc(), VideoPhash.seconds.asc())
+        select(
+            VideoFrameEmbedding.video_id,
+            VideoFrameEmbedding.frame_number,
+            VideoFrameEmbedding.seconds,
+            VideoFrameEmbedding.embedding,
+        )
+        .where(VideoFrameEmbedding.video_id.in_(video_ids))
+        .where(VideoFrameEmbedding.encoder == encoder)
+        .order_by(
+            VideoFrameEmbedding.video_id.asc(),
+            VideoFrameEmbedding.seconds.asc(),
+        )
     )
     rows = res.all()
     if not rows:
@@ -225,19 +264,20 @@ async def compute_incident_scene_matches(
             video_id=str(vid),
             frame_number=int(frame),
             seconds=float(secs),
-            phash=int(ph),
         )
-        for vid, frame, secs, ph in rows
+        for vid, frame, secs, _emb in rows
     ]
+    blobs: list[bytes] = [bytes(emb) for _vid, _f, _s, emb in rows]
     by_video: dict[str, list[int]] = defaultdict(list)
     for i, s in enumerate(samples):
         by_video[s.video_id].append(i)
 
-    hashes_u64 = np.fromiter(
-        (phash_to_unsigned64(s.phash) for s in samples),
-        dtype=np.uint64,
-        count=len(samples),
-    )
+    dim = embedding_dim(encoder)
+    full_mat = _stack_blobs(blobs, dim)
+
+    # Clamp the threshold to the valid cosine range. Below 0 you'd be matching
+    # anti-correlated vectors; above 1 nothing passes.
+    cos_threshold = max(0.0, min(1.0, float(threshold)))
 
     groups: list[SceneMatchGroup] = []
     total_pairs = 0
@@ -254,22 +294,24 @@ async def compute_incident_scene_matches(
             idx_b = np.array(by_video[b_id], dtype=np.int64)
             if idx_a.size == 0 or idx_b.size == 0:
                 continue
-            ha = hashes_u64[idx_a][:, None]            # (Na, 1)
-            hb = hashes_u64[idx_b][None, :]            # (1, Nb)
-            dist = _popcount64(np.bitwise_xor(ha, hb))  # (Na, Nb)
-            mask = dist <= threshold
+            mat_a = full_mat[idx_a]                 # (Na, dim)
+            mat_b = full_mat[idx_b]                 # (Nb, dim)
+            sim = mat_a @ mat_b.T                   # (Na, Nb) cosine
+            mask = sim >= cos_threshold
             if not mask.any():
                 continue
             ai_pos, bi_pos = np.nonzero(mask)
-            raw: list[tuple[int, int, int, float, int, float, int]] = []
+            raw: list[tuple[int, int, int, float, int, float, float]] = []
             for pa, pb in zip(ai_pos.tolist(), bi_pos.tolist()):
                 sa = samples[idx_a[pa]]
                 sb = samples[idx_b[pb]]
+                # ``1 - cosine`` so the band-collapse min() picks the
+                # strongest match in the band, mirroring the old Hamming path.
                 raw.append((
                     pa, pb,
                     sa.frame_number, sa.seconds,
                     sb.frame_number, sb.seconds,
-                    int(dist[pa, pb]),
+                    float(1.0 - sim[pa, pb]),
                 ))
             raw.sort(key=lambda r: (r[3], r[5]))
             pairs = _collapse_bands(raw)
@@ -282,19 +324,13 @@ async def compute_incident_scene_matches(
 
     return IncidentSceneMatches(
         incident_id=incident_id,
-        threshold=threshold,
+        threshold=cos_threshold,
         total_pairs=total_pairs,
         groups=groups,
     )
 
 
 __all__ = [
-    "DEFAULT_HAMMING_THRESHOLD",
+    "DEFAULT_COSINE_THRESHOLD",
     "compute_incident_scene_matches",
 ]
-
-
-# Re-exported for tests.
-def _popcount64_for_tests(arr: Iterable[int]) -> list[int]:
-    a = np.array(list(arr), dtype=np.uint64)
-    return [int(x) for x in _popcount64(a)]
