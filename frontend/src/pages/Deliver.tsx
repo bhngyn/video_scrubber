@@ -24,20 +24,25 @@
  *     POST to opt sequences in/out yet. Everything in the tree above will
  *     be in the file.
  */
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useNavigate, useOutletContext } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   AlertTriangle,
   CheckCircle2,
   Download,
   Film,
   Layers,
+  Loader2,
   MapPin,
+  Sparkles,
   Users,
   Video as VideoIcon,
   type LucideIcon,
 } from "lucide-react";
 
+import { Button } from "@/components/Button";
+import { draftCutFromMarkers } from "@/lib/assembly";
 import {
   useAssemblies,
   useIncidentAllMarkers,
@@ -260,6 +265,7 @@ export default function DeliverMode() {
   const { incident } = useOutletContext<WorkspaceContext>();
   const id = incident.id;
   const navigate = useNavigate();
+  const qc = useQueryClient();
   const { data: videos = [] } = useIncidentVideos(id);
   const { data: syncGroups = [] } = useSyncGroups(id);
   const { data: assemblies = [] } = useAssemblies(id);
@@ -277,6 +283,25 @@ export default function DeliverMode() {
   );
   const blockingWarnings = warnings.filter((w) => w.level === "warn");
 
+  // Banner state — "you've got marks but no cut, want one?"
+  const segmentMarkers = useMemo(
+    () => markers.filter((m) => m.kind === "segment" && m.end_frame != null),
+    [markers],
+  );
+  const showDraftBanner =
+    assemblies.length === 0 && segmentMarkers.length > 0;
+  const [draftDismissed, setDraftDismissed] = useState(false);
+  const [draftBusy, setDraftBusy] = useState(false);
+  async function onDraftCut() {
+    setDraftBusy(true);
+    try {
+      const newId = await draftCutFromMarkers(qc, id, segmentMarkers);
+      navigate(`/incidents/${id}/assemblies/${newId}`);
+    } finally {
+      setDraftBusy(false);
+    }
+  }
+
   return (
     <div className="flex-1 overflow-y-auto">
       <div className="max-w-4xl w-full mx-auto px-6 py-8">
@@ -287,6 +312,51 @@ export default function DeliverMode() {
             The XML references original files via <span className="font-mono">HOST_DATA_ROOT</span> so Premiere can find them on the host filesystem.
           </p>
         </header>
+
+        {showDraftBanner && !draftDismissed && (
+          <section
+            className={cn(
+              "mb-6 rounded-md border border-accent/40 bg-accent/[0.06] p-4",
+              "flex items-start gap-3",
+            )}
+          >
+            <Sparkles size={16} className="text-accent shrink-0 mt-0.5" />
+            <div className="min-w-0 flex-1">
+              <div className="text-prose-sm text-ink-primary font-medium">
+                Want to deliver a pre-arranged cut instead?
+              </div>
+              <div className="text-prose-xs text-ink-tertiary mt-1 leading-relaxed">
+                You're about to export {videos.length} source video{videos.length === 1 ? "" : "s"} with{" "}
+                {markers.length} marker annotation{markers.length === 1 ? "" : "s"} — Premiere-ready as-is.
+                Or draft a flat cut from your{" "}
+                <span className="font-tabular">{segmentMarkers.length}</span>{" "}
+                segment marker{segmentMarkers.length === 1 ? "" : "s"} so the export contains an arranged sequence too.
+              </div>
+              <div className="flex items-center gap-2 mt-3">
+                <Button
+                  variant="primary"
+                  onClick={onDraftCut}
+                  disabled={draftBusy}
+                  aria-label="Draft a cut from segment markers"
+                >
+                  {draftBusy ? (
+                    <Loader2 size={12} className="animate-spin" />
+                  ) : (
+                    <Sparkles size={12} />
+                  )}
+                  Draft cut from markers
+                </Button>
+                <Button
+                  variant="ghost"
+                  onClick={() => setDraftDismissed(true)}
+                  aria-label="Continue to download as-is"
+                >
+                  Continue to download
+                </Button>
+              </div>
+            </div>
+          </section>
+        )}
 
         <section className="mb-8">
           <SectionHeader Icon={Film} title="Sequences" count={sequences.length} />
