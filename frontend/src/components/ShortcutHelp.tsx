@@ -54,6 +54,10 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: "Search",
     shortcuts: [
       {
+        keys: ["F"],
+        label: "Search a region — drag a rectangle on the current frame",
+      },
+      {
         keys: ["Shift", "F"],
         label: "Find this frame across all incidents (phash + embedding)",
       },

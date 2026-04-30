@@ -75,6 +75,29 @@ export interface VisionStatus {
   seconds_since_seen: number | null;
 }
 
+/** One row in the workers-status response — covers docker worker, host
+ * vision worker, and (when opted in) host proxy worker. The banner reads
+ * these to show actionable warnings when a required worker is missing. */
+export interface WorkerStatus {
+  kind: string; // "docker_worker" | "host_vision_worker" | "host_proxy_worker"
+  name: string;
+  active: boolean;
+  evidence: string;
+  missing_help: string;
+  required_for: string[];
+  host: string | null;
+  device: string | null;
+  encoder: string | null;
+  last_seen_at: string | null;
+  seconds_since_seen: number | null;
+  optional: boolean;
+}
+
+export interface WorkersStatus {
+  workers: WorkerStatus[];
+  any_required_inactive: boolean;
+}
+
 /**
  * Per-job-kind backfill progress for the persistent banner.
  * ``eligible`` is gated on the kind's prerequisite (vision needs proxy=ready),
@@ -316,6 +339,36 @@ export interface ProxyNukeResult {
   files_removed: number;
   bytes_reclaimed: number;
   jobs_dropped: number;
+}
+
+// /api/_diag/proxy-data-root — Settings → Storage → "Change location" flow.
+// Lets the investigator pick an external drive for proxy storage without
+// touching .env / docker by hand. The bind-mount means the new value only
+// takes effect after `docker compose up -d`; mount.mount_appears_healthy
+// flips true once the user has actually restarted with the drive plugged in.
+export interface ProxyMountHealth {
+  mount_appears_healthy: boolean;
+  exists: boolean;
+  writable: boolean;
+  free_bytes?: number;
+  total_bytes?: number;
+  error?: string;
+  disk_usage_error?: string;
+}
+
+export interface ProxyDataRootInfo {
+  configured_path: string | null;
+  env_file_present: boolean;
+  effective_path_in_container: string;
+  mount: ProxyMountHealth;
+  host_data_root: string | null;
+}
+
+export interface ProxyDataRootUpdateResult {
+  ok: boolean;
+  configured_path: string | null;
+  restart_required: boolean;
+  restart_command: string;
 }
 
 // All job kinds in display order — used by the ingest progress strip.

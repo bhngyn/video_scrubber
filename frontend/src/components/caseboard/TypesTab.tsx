@@ -1,17 +1,19 @@
 /**
- * People & Things — the centerpiece of the visual signatures workstream.
+ * Types — visual-category matching for an incident.
  *
- * Three-column layout: Identities (curated) | Suggestions (auto-clusters) |
- * Inspector (selected identity).
+ * Reframed from the old "People & Things" identity workflow. The shift:
+ * the centerpiece question moved from "is this the same person?" to
+ * "is this the same *type* of person?" (e.g. all police officers in
+ * frame, regardless of which specific officer). Same backend, lower
+ * default similarity threshold, microcopy that matches the new framing.
  *
- * The plan emphasis: auto-clusters are *suggestions*, not facts. The user
- * is in charge — drag a cluster onto an identity to adopt it, or use the
- * "Adopt cluster" button when not dragging is more comfortable. Threshold
- * sliders let the user calibrate "tight" (high-confidence merges) vs
- * "loose" (better recall) on the fly.
+ * Three columns: Types (curated) | Visually similar groups (auto-clusters
+ * from the embedding library) | Inspector (selected type).
  *
- * Honest copy at the top: "Suggestions group visually similar detections —
- * they may not be the same person. Review before relying on them."
+ * Honest copy: visually-similar groups are *suggestions* — at the lower
+ * default threshold (0.50) the model will mix in occasional false
+ * positives. Drag the "Looseness" slider tighter to be more
+ * conservative; the slider re-runs the cluster query without a reload.
  */
 import { useState } from "react";
 import {
@@ -45,7 +47,7 @@ interface Props {
   incidentId: string;
 }
 
-const IDENTITY_PALETTE = [
+const TYPE_PALETTE = [
   "#5b8def",
   "#e5484d",
   "#46a758",
@@ -56,15 +58,21 @@ const IDENTITY_PALETTE = [
   "#80b8c8",
 ];
 
+// Default looseness — 0.50 cosine on DINOv2 person crops clusters by
+// uniform / silhouette / colour rather than per-officer identity. Tighten
+// toward 0.85+ to start splitting one cluster into individual people.
+const DEFAULT_LOOSENESS = 0.5;
 
-export function PeopleAndThingsTab({ incidentId }: Props) {
-  const [threshold, setThreshold] = useState(0.65);
-  const [classes, setClasses] = useState<string | null>("person");
-  const [selectedIdentityId, setSelectedIdentityId] = useState<string | null>(
-    null,
-  );
 
-  const { data: identities = [] } = useIdentities(incidentId);
+export function TypesTab({ incidentId }: Props) {
+  const [threshold, setThreshold] = useState(DEFAULT_LOOSENESS);
+  // ``classes=null`` means "any class" — type matching wants police +
+  // security + medical to surface together, even if YOLO labelled some of
+  // them as different sub-classes downstream.
+  const [classes, setClasses] = useState<string | null>(null);
+  const [selectedTypeId, setSelectedTypeId] = useState<string | null>(null);
+
+  const { data: types = [] } = useIdentities(incidentId);
   const { data: detectionSummary } = useDetectionSummary(incidentId);
   const { data: clusters, isLoading: clustersLoading } = useAutoClusters(
     incidentId,
@@ -83,7 +91,7 @@ export function PeopleAndThingsTab({ incidentId }: Props) {
         <p className="mt-1 max-w-md">
           The vision ingest job runs after the proxy completes for each video.
           Watch the queue badge in the header — once vision data is available,
-          identities and suggestions will populate here automatically.
+          types and visually similar groups will populate here automatically.
         </p>
       </div>
     );
@@ -91,11 +99,11 @@ export function PeopleAndThingsTab({ incidentId }: Props) {
 
   return (
     <div className="flex-1 flex min-h-0">
-      <IdentitiesColumn
+      <TypesColumn
         incidentId={incidentId}
-        identities={identities}
-        selectedIdentityId={selectedIdentityId}
-        onSelect={setSelectedIdentityId}
+        types={types}
+        selectedTypeId={selectedTypeId}
+        onSelect={setSelectedTypeId}
       />
       <SuggestionsColumn
         incidentId={incidentId}
@@ -106,12 +114,12 @@ export function PeopleAndThingsTab({ incidentId }: Props) {
         clusters={clusters?.clusters ?? []}
         encoder={clusters?.encoder ?? ""}
         clustersLoading={clustersLoading}
-        selectedIdentityId={selectedIdentityId}
+        selectedTypeId={selectedTypeId}
       />
       <InspectorColumn
         incidentId={incidentId}
-        identityId={selectedIdentityId}
-        onClose={() => setSelectedIdentityId(null)}
+        typeId={selectedTypeId}
+        onClose={() => setSelectedTypeId(null)}
       />
     </div>
   );
@@ -119,19 +127,19 @@ export function PeopleAndThingsTab({ incidentId }: Props) {
 
 
 // ---------------------------------------------------------------------------
-// Left column — identities
+// Left column — types
 // ---------------------------------------------------------------------------
 
 
-function IdentitiesColumn({
+function TypesColumn({
   incidentId,
-  identities,
-  selectedIdentityId,
+  types,
+  selectedTypeId,
   onSelect,
 }: {
   incidentId: string;
-  identities: IdentityRead[];
-  selectedIdentityId: string | null;
+  types: IdentityRead[];
+  selectedTypeId: string | null;
   onSelect: (id: string | null) => void;
 }) {
   const create = useCreateIdentity(incidentId);
@@ -139,10 +147,10 @@ function IdentitiesColumn({
     <div className="w-64 shrink-0 border-r border-border flex flex-col bg-bg-base">
       <header className="px-3 py-2 border-b border-border">
         <h2 className="text-prose-xs uppercase tracking-wider text-ink-tertiary">
-          Identities
+          Types
         </h2>
         <p className="text-prose-xs text-ink-tertiary mt-0.5">
-          {identities.length} curated · {identities.reduce(
+          {types.length} curated · {types.reduce(
             (sum, i) => sum + i.member_count,
             0,
           )}{" "}
@@ -150,37 +158,38 @@ function IdentitiesColumn({
         </p>
       </header>
       <div className="overflow-y-auto flex-1">
-        {identities.length === 0 ? (
+        {types.length === 0 ? (
           <p className="p-3 text-prose-xs text-ink-tertiary">
-            No identities yet. Create one and adopt suggestions into it.
+            No types yet. Create one (e.g. "Police", "Medical", "Civilian")
+            and add visually similar groups into it.
           </p>
         ) : (
           <ul>
-            {identities.map((ident) => (
-              <li key={ident.id}>
+            {types.map((t) => (
+              <li key={t.id}>
                 <button
                   type="button"
-                  onClick={() => onSelect(ident.id)}
+                  onClick={() => onSelect(t.id)}
                   className={cn(
                     "w-full text-left px-3 py-2 flex items-center gap-2 hover:bg-card",
-                    ident.id === selectedIdentityId && "bg-card",
+                    t.id === selectedTypeId && "bg-card",
                   )}
                 >
                   <span
                     className="w-3 h-3 rounded-full shrink-0"
-                    style={{ backgroundColor: ident.color }}
+                    style={{ backgroundColor: t.color }}
                     aria-hidden
                   />
                   <span className="flex-1 truncate text-prose-sm">
-                    {ident.label}
+                    {t.label}
                   </span>
-                  {ident.locked && (
+                  {t.locked && (
                     <Tip label="Locked — changes disabled">
                       <Lock size={11} className="text-ink-tertiary" />
                     </Tip>
                   )}
                   <span className="text-prose-xs text-ink-tertiary font-tabular">
-                    {ident.member_count}
+                    {t.member_count}
                   </span>
                 </button>
               </li>
@@ -193,13 +202,15 @@ function IdentitiesColumn({
           variant="secondary"
           size="sm"
           onClick={() => {
-            const label = window.prompt("Name this identity (e.g. 'Officer Blue Jacket'):");
+            const label = window.prompt(
+              "Name this type (e.g. 'Police', 'Security', 'Medical'):",
+            );
             if (!label) return;
             create.mutate(
               {
                 label,
-                color: IDENTITY_PALETTE[
-                  Math.floor(Math.random() * IDENTITY_PALETTE.length)
+                color: TYPE_PALETTE[
+                  Math.floor(Math.random() * TYPE_PALETTE.length)
                 ],
               },
               {
@@ -210,7 +221,7 @@ function IdentitiesColumn({
           disabled={create.isPending}
         >
           <Plus size={12} />
-          New identity
+          New type
         </Button>
       </footer>
     </div>
@@ -219,7 +230,7 @@ function IdentitiesColumn({
 
 
 // ---------------------------------------------------------------------------
-// Middle column — suggestions / auto-clusters
+// Middle column — visually similar groups (auto-clusters)
 // ---------------------------------------------------------------------------
 
 
@@ -232,7 +243,7 @@ function SuggestionsColumn({
   clusters,
   encoder,
   clustersLoading,
-  selectedIdentityId,
+  selectedTypeId,
 }: {
   incidentId: string;
   threshold: number;
@@ -242,22 +253,22 @@ function SuggestionsColumn({
   clusters: AutoCluster[];
   encoder: string;
   clustersLoading: boolean;
-  selectedIdentityId: string | null;
+  selectedTypeId: string | null;
 }) {
   return (
     <div className="flex-1 min-w-0 border-r border-border flex flex-col bg-bg-base">
       <header className="px-3 py-2 border-b border-border space-y-2">
         <div className="flex items-baseline justify-between gap-2">
           <h2 className="text-prose-xs uppercase tracking-wider text-ink-tertiary">
-            Suggestions
+            Visually similar groups
           </h2>
           <span className="text-prose-xs text-ink-tertiary font-tabular truncate">
             {encoder ? `encoder ${encoder}` : ""}
           </span>
         </div>
         <p className="text-prose-xs text-ink-tertiary">
-          Auto-clusters of visually similar detections — they may not be the
-          same person/object. Review before adopting.
+          Lower the slider for permissive matching (different uniforms still
+          group together). Raise it to split one type into individual people.
         </p>
         <div className="flex items-center gap-3">
           <label className="text-prose-xs text-ink-secondary">Tight</label>
@@ -269,7 +280,7 @@ function SuggestionsColumn({
             value={threshold}
             onChange={(e) => onThresholdChange(Number(e.target.value))}
             className="flex-1"
-            aria-label="Cluster similarity threshold"
+            aria-label="Looseness — lower groups types, higher splits identities"
           />
           <span className="text-prose-xs font-tabular text-ink-secondary w-10 text-right">
             {threshold.toFixed(2)}
@@ -300,7 +311,7 @@ function SuggestionsColumn({
           <p className="p-3 text-prose-xs text-ink-tertiary">Clustering…</p>
         ) : clusters.length === 0 ? (
           <p className="p-3 text-prose-xs text-ink-tertiary">
-            No clusters at this threshold. Try moving the slider toward
+            No groups at this threshold. Try moving the slider toward
             <span className="text-ink-secondary"> Loose</span>.
           </p>
         ) : (
@@ -310,7 +321,7 @@ function SuggestionsColumn({
                 key={c.representative_detection_id}
                 cluster={c}
                 incidentId={incidentId}
-                selectedIdentityId={selectedIdentityId}
+                selectedTypeId={selectedTypeId}
               />
             ))}
           </ul>
@@ -324,11 +335,11 @@ function SuggestionsColumn({
 function ClusterCard({
   cluster,
   incidentId,
-  selectedIdentityId,
+  selectedTypeId,
 }: {
   cluster: AutoCluster;
   incidentId: string;
-  selectedIdentityId: string | null;
+  selectedTypeId: string | null;
 }) {
   const assign = useAssignIdentityMembers(incidentId);
   const previewMembers = cluster.members.slice(0, 9);
@@ -360,18 +371,18 @@ function ClusterCard({
         <Button
           variant="primary"
           size="sm"
-          disabled={!selectedIdentityId || assign.isPending}
+          disabled={!selectedTypeId || assign.isPending}
           onClick={() => {
-            if (!selectedIdentityId) return;
+            if (!selectedTypeId) return;
             assign.mutate({
-              identityId: selectedIdentityId,
+              identityId: selectedTypeId,
               detectionIds: cluster.members.map((m) => m.detection_id),
               source: "auto",
             });
           }}
         >
           <UserPlus size={11} />
-          {selectedIdentityId ? "Adopt into identity" : "Pick identity →"}
+          {selectedTypeId ? "Add to type" : "Pick type →"}
         </Button>
       </div>
     </li>
@@ -402,27 +413,27 @@ function ClusterMemberThumb({ member }: { member: ClusterMember }) {
 
 
 // ---------------------------------------------------------------------------
-// Right column — selected identity inspector
+// Right column — selected type inspector
 // ---------------------------------------------------------------------------
 
 
 function InspectorColumn({
   incidentId,
-  identityId,
+  typeId,
   onClose,
 }: {
   incidentId: string;
-  identityId: string | null;
+  typeId: string | null;
   onClose: () => void;
 }) {
-  const { data, isLoading } = useIdentity(identityId);
+  const { data, isLoading } = useIdentity(typeId);
   const update = useUpdateIdentity(incidentId);
   const del = useDeleteIdentity(incidentId);
 
-  if (!identityId) {
+  if (!typeId) {
     return (
       <div className="w-80 shrink-0 bg-bg-base p-4 text-prose-sm text-ink-tertiary">
-        Select an identity on the left, or create a new one to start.
+        Select a type on the left, or create a new one to start.
       </div>
     );
   }
@@ -433,19 +444,19 @@ function InspectorColumn({
       </div>
     );
   }
-  const { identity, members, exclusions } = data;
+  const { identity: type, members, exclusions } = data;
   return (
     <div className="w-80 shrink-0 bg-bg-base flex flex-col">
       <header className="border-b border-border px-3 py-2 flex items-start gap-2">
         <span
           className="w-3 h-3 rounded-full mt-1 shrink-0"
-          style={{ backgroundColor: identity.color }}
+          style={{ backgroundColor: type.color }}
         />
         <div className="flex-1 min-w-0">
-          <div className="font-medium truncate">{identity.label}</div>
+          <div className="font-medium truncate">{type.label}</div>
           <div className="text-prose-xs text-ink-tertiary font-tabular">
-            {identity.member_count} member
-            {identity.member_count === 1 ? "" : "s"} ·{" "}
+            {type.member_count} member
+            {type.member_count === 1 ? "" : "s"} ·{" "}
             {exclusions.length} excluded
           </div>
         </div>
@@ -470,8 +481,9 @@ function InspectorColumn({
           </div>
           {members.length === 0 ? (
             <p className="text-prose-xs text-ink-tertiary">
-              No members yet. Adopt a cluster from the suggestions column,
-              or click a detection box on the player to assign it here.
+              No members yet. Add a visually similar group from the middle
+              column, or click a detection box on the player to assign it
+              here.
             </p>
           ) : (
             <ul className="space-y-1">
@@ -503,13 +515,13 @@ function InspectorColumn({
           <label className="flex items-center gap-2 text-prose-xs cursor-pointer">
             <input
               type="checkbox"
-              checked={identity.locked}
+              checked={type.locked}
               onChange={(e) =>
-                update.mutate({ id: identity.id, locked: e.target.checked })
+                update.mutate({ id: type.id, locked: e.target.checked })
               }
             />
             <span>
-              <span className="font-medium">Lock identity</span>
+              <span className="font-medium">Lock type</span>
               <span className="text-ink-tertiary">
                 {" "}
                 — freeze membership; auto-clustering can't modify it.
@@ -525,16 +537,16 @@ function InspectorColumn({
           onClick={() => {
             if (
               window.confirm(
-                `Delete identity "${identity.label}" and unassign its ${members.length} members?`,
+                `Delete type "${type.label}" and unassign its ${members.length} members?`,
               )
             ) {
-              del.mutate(identity.id, { onSuccess: onClose });
+              del.mutate(type.id, { onSuccess: onClose });
             }
           }}
           disabled={del.isPending}
         >
           <Trash2 size={11} />
-          Delete identity
+          Delete type
         </Button>
       </footer>
     </div>

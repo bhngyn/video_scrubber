@@ -17,7 +17,7 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
   const onSettings = location.pathname === "/settings";
 
   return (
-    <div className="min-h-full flex flex-col">
+    <div className="h-screen flex flex-col overflow-hidden">
       <header className="h-12 border-b border-border bg-panel flex items-center px-4 justify-between sticky top-0 z-10">
         <div className="flex items-baseline gap-3">
           <Link
@@ -65,7 +65,7 @@ export function AppShell({ children, rightSlot }: AppShellProps) {
         </div>
       </header>
       <BackfillBanner />
-      <main className="flex-1 flex flex-col">{children}</main>
+      <main className="flex-1 flex flex-col min-h-0 overflow-y-auto">{children}</main>
     </div>
   );
 }

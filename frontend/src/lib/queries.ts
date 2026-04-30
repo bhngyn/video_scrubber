@@ -39,6 +39,8 @@ import type {
   MarkerCreate,
   MarkerRead,
   MarkerUpdate,
+  ProxyDataRootInfo,
+  ProxyDataRootUpdateResult,
   ProxyNukeResult,
   ProxyStorageStats,
   SyncGroupCreate,
@@ -48,6 +50,7 @@ import type {
   VideoRead,
   VisionStatus,
   VisualSearchResults,
+  WorkersStatus,
 } from "./types";
 
 const k = {
@@ -71,6 +74,7 @@ const k = {
   incidentMarkers: (incidentId: string) =>
     ["incident", incidentId, "all-markers"] as const,
   proxyStorage: ["diag", "storage"] as const,
+  proxyDataRoot: ["diag", "proxy-data-root"] as const,
 };
 
 export function useIncidents() {
@@ -797,6 +801,26 @@ export function useNukeAllProxies() {
   });
 }
 
+export function useProxyDataRoot(opts?: { refetchInterval?: number | false }) {
+  return useQuery({
+    queryKey: k.proxyDataRoot,
+    queryFn: () => api.get<ProxyDataRootInfo>("/api/_diag/proxy-data-root"),
+    staleTime: 5_000,
+    refetchInterval: opts?.refetchInterval ?? false,
+  });
+}
+
+export function useUpdateProxyDataRoot() {
+  const qc = useQueryClient();
+  return useMutation<ProxyDataRootUpdateResult, Error, { path: string | null }>({
+    mutationFn: (payload) =>
+      api.patch<ProxyDataRootUpdateResult>("/api/_diag/proxy-data-root", payload),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.proxyDataRoot });
+    },
+  });
+}
+
 export function useRegenerateProxy(videoId: string) {
   const qc = useQueryClient();
   return useMutation<JobRead, Error, { force?: boolean } | void>({
@@ -866,6 +890,21 @@ export function useVisionStatus() {
   return useQuery({
     queryKey: ["vision", "status"] as const,
     queryFn: () => api.get<VisionStatus>("/api/vision/status"),
+    refetchInterval: 15_000,
+    staleTime: 5_000,
+  });
+}
+
+/**
+ * Aggregate liveness check across all workers the app depends on.
+ * Drives the persistent warning banner that tells the user *which* worker
+ * is missing and *how* to start it. Polls every 15s so a fresh launch is
+ * picked up quickly without burning bandwidth.
+ */
+export function useWorkersStatus() {
+  return useQuery({
+    queryKey: ["workers", "status"] as const,
+    queryFn: () => api.get<WorkersStatus>("/api/workers/status"),
     refetchInterval: 15_000,
     staleTime: 5_000,
   });

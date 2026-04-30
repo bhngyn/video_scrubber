@@ -15,10 +15,16 @@ Three entry points:
 All three return the same ``VisualSearchResults`` shape so the UI can
 share the results panel.
 
-Encoder availability: the backend image may or may not ship torch +
-DINOv2. When it doesn't, these endpoints return ``503`` with a clear
-"install backend ML deps" message rather than crashing. The host
-worker (which always has them) writes the bytes that get queried.
+Embedding routing: backend images don't ship torch by default — that's
+hundreds of MB and slower than the warm host MPS worker. So the path
+order is:
+
+  1. ``VISION_HOST_QUERY_URL`` reachable → POST the image, use what comes
+     back. This is the normal Apple-Silicon path.
+  2. Local torch present → embed in-process. Linux fallback for users
+     who installed the in-container vision deps.
+  3. Neither → 503 with a "start the host worker" message that the UI
+     turns into an actionable banner.
 """
 from __future__ import annotations
 
@@ -44,6 +50,11 @@ from video_explorer_common.vision import (
 )
 
 from app.schemas.visual_search import VisualSearchResults
+from app.services.host_vision_query import (
+    embed_via_host,
+    host_query_url,
+    pil_image_to_jpeg_bytes,
+)
 from app.services.visual_search import (
     DEFAULT_THRESHOLD,
     DEFAULT_TOP_K,
@@ -55,23 +66,41 @@ from app.services.visual_search import (
 router = APIRouter(prefix="/visual-search", tags=["visual-search"])
 
 
-def _ensure_encoder_or_503() -> None:
-    if not is_encoder_available():
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Backend visual search needs torch + Pillow installed. Add "
-                "them to backend/requirements.txt and rebuild, or run "
-                "`make install-vision-worker` on Apple Silicon and route "
-                "queries through the host worker."
-            ),
-        )
+_NO_ENCODER_MESSAGE = (
+    "Visual search needs an encoder. Start the host worker "
+    "(`make install-vision-worker` then `make vision-worker`, or "
+    "`launchctl start com.video-explorer.vision-worker`) — that gives the "
+    "backend a fast MPS embedding path. On Linux, set "
+    "VISION_MAX_CONCURRENCY=1 and rebuild the worker container with the "
+    "vision extras installed."
+)
 
 
-def _embed_pil_image(img) -> tuple[bytes, str]:
-    """Embed via the lazy-built encoder. Returns (bytes, encoder_name)."""
+def _embed_pil_image_local(img) -> tuple[bytes, str]:
+    """Embed via the in-process encoder (torch must be importable)."""
     encoder = load_encoder_only()
     return encoder.embed(img), encoder.encoder_name
+
+
+async def _embed_image(img) -> tuple[bytes, str]:
+    """Pick the fastest available encoder and run it.
+
+    Order: host worker (MPS) → in-process torch (CPU) → 503. We don't
+    cache "host healthy" — the probe is cheap and a worker that just
+    crashed should fail-over within one query.
+    """
+    if host_query_url():
+        jpeg = await asyncio.to_thread(pil_image_to_jpeg_bytes, img)
+        result = await embed_via_host(jpeg)
+        if result is not None:
+            return result
+        # Host URL configured but unreachable. Fall through to local; if
+        # local is also unavailable the 503 below names both options.
+
+    if is_encoder_available():
+        return await asyncio.to_thread(_embed_pil_image_local, img)
+
+    raise HTTPException(status_code=503, detail=_NO_ENCODER_MESSAGE)
 
 
 def _read_uploaded_image(data: bytes):
@@ -97,14 +126,11 @@ async def search_from_image(
     classes: str | None = Form(None, description="Comma-separated YOLO class filter"),
     session: AsyncSession = Depends(async_session),
 ) -> VisualSearchResults:
-    _ensure_encoder_or_503()
     raw = await image.read()
     if not raw:
         raise HTTPException(status_code=400, detail="Empty upload")
     img = _read_uploaded_image(raw)
-    embedding_bytes, encoder_name = await asyncio.to_thread(
-        _embed_pil_image, img
-    )
+    embedding_bytes, encoder_name = await _embed_image(img)
     return await search_embedding_global(
         session,
         query_bytes=embedding_bytes,
@@ -126,7 +152,6 @@ async def search_from_frame_region(
     Server-side extract: avoids round-tripping the full proxy frame
     through the client. Drops you onto an embedding query in one call.
     """
-    _ensure_encoder_or_503()
     video_id = payload.get("video_id")
     frame = payload.get("frame")
     bbox = payload.get("bbox")

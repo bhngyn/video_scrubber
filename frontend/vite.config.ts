@@ -31,6 +31,12 @@ export default defineConfig({
       ? {
           "/api": { target: API_PROXY, changeOrigin: true, ws: true },
           "/data": { target: API_PROXY, changeOrigin: true },
+          // /proxy-data/ serves the encoded proxy.mp4 (separate alias so an
+          // external SSD can host proxies independently of /data). Without
+          // forwarding it the SPA fallback returns HTML for the proxy URL
+          // and the browser tries to demux HTML — hence
+          // DEMUXER_ERROR_COULD_NOT_OPEN.
+          "/proxy-data": { target: API_PROXY, changeOrigin: true },
         }
       : undefined,
     watch: {

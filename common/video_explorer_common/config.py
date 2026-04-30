@@ -69,6 +69,20 @@ class Settings(BaseSettings):
     # Per-detection minimum confidence. Below this we drop the box rather
     # than spend an embedding pass on a noisy candidate.
     vision_det_confidence: float = Field(0.4, alias="VISION_DET_CONFIDENCE")
+    # Backend → host vision worker query URL. When set, the backend posts
+    # crop/image search query images to this URL instead of embedding
+    # locally — the host worker's already-warm MPS encoder is faster than
+    # any in-container CPU torch path. Unset to force in-container embed
+    # (requires torch + Pillow in backend/requirements.txt).
+    vision_host_query_url: str | None = Field(
+        None, alias="VISION_HOST_QUERY_URL"
+    )
+    # Port the host vision worker listens on for /embed-image queries
+    # (only read by scripts/vision_worker_host.py — backend reads the full
+    # URL above).
+    vision_host_query_port: int = Field(
+        8765, alias="VISION_HOST_QUERY_PORT"
+    )
 
     @field_validator(
         "worker_max_concurrency",

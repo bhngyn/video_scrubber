@@ -36,7 +36,12 @@ from app.schemas.identity import (
 )
 
 
-DEFAULT_CLUSTER_THRESHOLD = 0.65
+# Lowered from 0.65 → 0.50 because the People & Things tab was reframed
+# around *type* matching (e.g. "all police uniforms in this incident")
+# rather than identity matching ("this exact officer"). DINOv2 person
+# crops cluster by visual category at ~0.50, by per-person identity at
+# ~0.85. Slider on the tab lets users pull tighter when they want.
+DEFAULT_CLUSTER_THRESHOLD = 0.50
 HARD_CASE_BAND = 0.05
 
 
