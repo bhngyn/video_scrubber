@@ -18,6 +18,8 @@ from video_explorer_common.vision.encoder import (
     DetectionsAndEmbedding,
     embedding_dim,
     is_available,
+    is_encoder_available,
+    load_encoder_only,
     load_pipeline,
     pipeline_for_image,
 )
@@ -31,6 +33,8 @@ __all__ = [
     "DetectionsAndEmbedding",
     "embedding_dim",
     "is_available",
+    "is_encoder_available",
+    "load_encoder_only",
     "load_pipeline",
     "pipeline_for_image",
 ]

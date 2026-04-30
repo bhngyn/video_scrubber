@@ -94,12 +94,27 @@ class DetectionsAndEmbedding:
 
 
 def is_available() -> bool:
-    """``True`` iff every dep needed to actually produce embeddings is present."""
+    """``True`` iff every dep for the *full* pipeline (detector + encoder) is present."""
     try:
         import torch  # noqa: F401
         from PIL import Image  # noqa: F401
         import numpy  # noqa: F401
         from ultralytics import YOLO  # noqa: F401
+    except ImportError:
+        return False
+    return True
+
+
+def is_encoder_available() -> bool:
+    """``True`` iff just the encoder deps are present (no detector).
+
+    Backend uses this — query-time embedding for crop / image search
+    doesn't need YOLO, only DINOv2. Keeps the backend image lean.
+    """
+    try:
+        import torch  # noqa: F401
+        from PIL import Image  # noqa: F401
+        import numpy  # noqa: F401
     except ImportError:
         return False
     return True
@@ -112,6 +127,15 @@ def _availability_error_message() -> str:
         "Silicon, run `make install-vision-worker` to set up a host-side "
         "venv with MPS acceleration. The in-container fallback path requires "
         "rebuilding the worker image with the optional ML extras enabled."
+    )
+
+
+def _encoder_availability_error_message() -> str:
+    return (
+        "Encoder dependencies (torch + Pillow) are not installed in this "
+        "process. Backend query-time embedding (crop search, image upload "
+        "search) requires them. Add them to backend/requirements.txt and "
+        "rebuild, or route queries through the host vision worker."
     )
 
 
@@ -281,8 +305,100 @@ class _Pipeline:
         return arr.astype("<f4").tobytes()
 
 
+class _EncoderOnly:
+    """Just the DINOv2 encoder — no detector. Backend uses this for
+    query-time embedding (crop search, image upload search)."""
+
+    def __init__(
+        self,
+        *,
+        encoder_name: str,
+        device: str,
+        input_size: int,
+    ) -> None:
+        import torch
+        import torchvision.transforms.functional as TF
+
+        self._torch = torch
+        self._TF = TF
+        self.encoder_name = encoder_name
+        self.device = device
+        self.input_size = input_size
+
+        self._device_obj = torch.device(device)
+        self._encoder = torch.hub.load(
+            "facebookresearch/dinov2",
+            encoder_name,
+            trust_repo=True,
+            verbose=False,
+        )
+        self._encoder.eval()
+        self._encoder.to(self._device_obj)
+
+    def embed(self, image: "Image.Image") -> bytes:
+        """Embed one PIL image. Returns float32 LE bytes; same byte format
+        as the worker's frame_embedding so a query is directly comparable
+        to anything in ``video_frame_embeddings.embedding``."""
+        from PIL import Image as PILImage
+
+        w, h = image.size
+        side = max(w, h)
+        if w != h:
+            padded = PILImage.new("RGB", (side, side), (114, 114, 114))
+            padded.paste(image, ((side - w) // 2, (side - h) // 2))
+        else:
+            padded = image if image.mode == "RGB" else image.convert("RGB")
+
+        resized = padded.resize(
+            (self.input_size, self.input_size),
+            resample=PILImage.BICUBIC,
+        )
+
+        tensor = self._TF.to_tensor(resized)
+        tensor = self._TF.normalize(
+            tensor,
+            mean=[0.485, 0.456, 0.406],
+            std=[0.229, 0.224, 0.225],
+        )
+        tensor = tensor.unsqueeze(0).to(self._device_obj)
+
+        with self._torch.no_grad():
+            features = self._encoder(tensor)
+        vec = features[0]
+        norm = self._torch.linalg.vector_norm(vec)
+        if float(norm) > 0:
+            vec = vec / norm
+        arr = vec.detach().to("cpu").float().numpy()
+        return arr.astype("<f4").tobytes()
+
+
 _pipeline_lock = threading.Lock()
 _pipeline_singleton: Optional[_Pipeline] = None
+_encoder_only_singleton: Optional[_EncoderOnly] = None
+
+
+def load_encoder_only(
+    *,
+    encoder: str | None = None,
+    device: str | None = None,
+    input_size: int | None = None,
+) -> _EncoderOnly:
+    """Encoder-only singleton for backend query-time embedding."""
+    global _encoder_only_singleton
+    if not is_encoder_available():
+        raise RuntimeError(_encoder_availability_error_message())
+    with _pipeline_lock:
+        if _encoder_only_singleton is not None:
+            return _encoder_only_singleton
+        _encoder_only_singleton = _EncoderOnly(
+            encoder_name=encoder or os.environ.get("VISION_ENCODER", DEFAULT_ENCODER),
+            device=device or os.environ.get("VISION_DEVICE", "cpu"),
+            input_size=int(
+                input_size
+                or os.environ.get("VISION_INPUT_SIZE", DEFAULT_INPUT_SIZE)
+            ),
+        )
+        return _encoder_only_singleton
 
 
 def load_pipeline(
@@ -339,10 +455,11 @@ def pipeline_for_image(image_bytes: bytes) -> DetectionsAndEmbedding:
 
 
 def reset_for_tests() -> None:
-    """Drop the pipeline singleton; next ``load_pipeline()`` rebuilds."""
-    global _pipeline_singleton
+    """Drop the pipeline + encoder singletons; next loads rebuild."""
+    global _pipeline_singleton, _encoder_only_singleton
     with _pipeline_lock:
         _pipeline_singleton = None
+        _encoder_only_singleton = None
 
 
 __all__ = [
@@ -355,6 +472,8 @@ __all__ = [
     "DetectionsAndEmbedding",
     "embedding_dim",
     "is_available",
+    "is_encoder_available",
+    "load_encoder_only",
     "load_pipeline",
     "pipeline_for_image",
     "reset_for_tests",
