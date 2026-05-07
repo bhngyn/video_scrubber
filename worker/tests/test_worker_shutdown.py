@@ -229,12 +229,13 @@ async def test_run_workers_exits_on_stop(
     monkeypatch.setattr(runner, "_migrate_existing_proxies", lambda: None)
 
     # Override concurrency so we get exactly 1 analysis loop, no proxy/vision.
-    from video_explorer_common.config import get_settings  # noqa: PLC0415
+    # Patch on the class, not the instance — Pydantic v2 blocks setattr on
+    # instance attributes that are not declared model fields.
+    from video_explorer_common.config import Settings  # noqa: PLC0415
 
-    settings = get_settings()
-    monkeypatch.setattr(settings, "resolved_concurrency", lambda: 1)
-    monkeypatch.setattr(settings, "resolved_proxy_concurrency", lambda: 0)
-    monkeypatch.setattr(settings, "resolved_vision_concurrency", lambda: 0)
+    monkeypatch.setattr(Settings, "resolved_concurrency", lambda self: 1)
+    monkeypatch.setattr(Settings, "resolved_proxy_concurrency", lambda self: 0)
+    monkeypatch.setattr(Settings, "resolved_vision_concurrency", lambda self: 0)
 
     stop = asyncio.Event()
     workers_task = asyncio.create_task(runner.run_workers(stop))
