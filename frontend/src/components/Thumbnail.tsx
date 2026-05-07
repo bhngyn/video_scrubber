@@ -20,6 +20,8 @@ interface ThumbsManifest {
   rows: number;
   count: number;
   interval: string;
+  /** Actual sampling stride in seconds; absent on legacy manifests (fall back to 1.0). */
+  interval_seconds?: number | null;
 }
 
 interface ThumbnailProps {
@@ -85,9 +87,12 @@ export function Thumbnail({
     if (!canvas) return;
     if (!data?.manifest || !data.bitmap) return;
     const { manifest, bitmap } = data;
+    // Use the manifest's actual sampling stride; fall back to 1.0 s for
+    // legacy sprites that predate the interval_seconds field.
+    const strideSeconds = manifest.interval_seconds ?? 1.0;
     const tileIdx = Math.max(
       0,
-      Math.min(manifest.count - 1, Math.floor(seconds))
+      Math.min(manifest.count - 1, Math.floor(seconds / strideSeconds))
     );
     const col = tileIdx % manifest.cols;
     const row = Math.floor(tileIdx / manifest.cols);

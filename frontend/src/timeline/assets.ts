@@ -4,6 +4,7 @@
  */
 import { useQuery } from "@tanstack/react-query";
 import { parseWaveform, type WaveformData } from "@/util/waveform";
+import { thumbTileIndex } from "./shared/tiers";
 
 export interface ThumbsManifest {
   tile_w: number;
@@ -14,6 +15,17 @@ export interface ThumbsManifest {
   interval: "1s" | "5f";
   fps: number | null;
   duration_seconds: number | null;
+  /**
+   * Actual sampling stride for the 1s tier in seconds. Null on the 5f tier.
+   * Long videos use a wider stride so the sprite stays within the tile cap;
+   * absent on manifests produced before this field was added (fall back to 1.0).
+   */
+  interval_seconds: number | null;
+  /**
+   * Actual sampling stride for the 5f tier in frames. Null on the 1s tier.
+   * Absent on legacy manifests (fall back to 5).
+   */
+  interval_frames: number | null;
 }
 
 export interface ThumbsResource {
@@ -64,14 +76,15 @@ export function useThumbs(
           img.src = spriteUrl;
         });
 
-        const tileIndexForFrame = (frame: number, fps: number) => {
-          if (manifest.count <= 0) return 0;
-          const idx =
-            tier === "1s"
-              ? Math.floor(frame / Math.max(1, fps)) // 1 thumb per source-second
-              : Math.floor(frame / 5); //               1 thumb per 5 frames
-          return Math.max(0, Math.min(manifest.count - 1, idx));
-        };
+        const tileIndexForFrame = (frame: number, fps: number) =>
+          thumbTileIndex(
+            frame,
+            fps,
+            tier,
+            manifest.count,
+            manifest.interval_seconds,
+            manifest.interval_frames,
+          );
 
         return { manifest, image, tileIndexForFrame };
       } catch (err) {
