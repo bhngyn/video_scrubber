@@ -51,11 +51,15 @@ router = APIRouter(prefix="/_internal/host-proxy", tags=["host-proxy"])
 log = get_logger("backend.host_proxy")
 
 
-# Atomic claim. Mirrors ``worker/app/runner.py::_CLAIM_PROXY_SQL`` exactly —
-# same WHERE filter, same ORDER BY (earliest video first, then kind
-# priority, then job id). The two queries MUST stay in lockstep or batch
-# fairness breaks when the host worker is running. The container's analysis
-# pool keeps using its own copy in runner.py.
+# Atomic claim. Mirrors ``worker/app/runner.py::_CLAIM_PROXY_SQL`` for proxy
+# jobs: same WHERE filter, same ORDER BY (earliest video first, then job
+# id). The runner's proxy SQL also includes a kind-priority CASE in its
+# ORDER BY, but it's dead weight here — both queries clamp ``kind = 'proxy'``
+# in WHERE, so every matching row gets the same CASE value and the term is a
+# no-op. We omit it to keep the host-side query smaller and easier to read.
+# The two queries MUST stay in lockstep on WHERE-filter and on tie-breaks
+# that actually matter (video.created_at, job.id), or batch fairness breaks
+# when the host worker is running.
 # Mirror of worker/app/runner.py::MAX_JOB_ATTEMPTS — keep in lockstep so the
 # in-container worker and the host worker enforce the same retry ceiling.
 MAX_JOB_ATTEMPTS = 5
