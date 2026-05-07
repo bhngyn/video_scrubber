@@ -20,8 +20,27 @@ from sqlalchemy.ext.asyncio import (
     create_async_engine,
 )
 
+from video_explorer_common.config import get_settings
 from video_explorer_common.db.models import Base, MarkerCategory, new_id
 from video_explorer_common.db.session import async_session as real_async_session
+
+
+@pytest.fixture(autouse=True)
+def _enable_diagnostics(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """All backend tests run with diagnostics enabled.
+
+    The production default for ENABLE_DIAGNOSTICS / DEV_INGEST_FROM_PATH was
+    flipped to ``False`` in the public-release commit so a colleague
+    unpacking the dist tarball is safe without editing ``.env``. Tests, by
+    contrast, are dev environment — they exercise diag and host-internal
+    endpoints (``/api/_diag/*``, ``/api/_internal/host-*/``) which all gate
+    on this flag and would otherwise return 404. Enabling here once keeps
+    individual tests free of boilerplate.
+    """
+    monkeypatch.setenv("ENABLE_DIAGNOSTICS", "1")
+    get_settings.cache_clear()
+    yield
+    get_settings.cache_clear()
 
 
 # Default seed mirrors the alembic migration so tests cover the live behaviour.

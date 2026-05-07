@@ -12,6 +12,7 @@ import pytest
 from httpx import AsyncClient
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from video_explorer_common.config import get_settings
 from video_explorer_common.db.models import (
     Assembly,
     AssemblySegment,
@@ -27,7 +28,14 @@ from video_explorer_common.db.models import (
 async def test_assembly_export_two_tracks_three_clips_one_marker(
     client: AsyncClient,
     sessionmaker_: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    # The /export.xml endpoint refuses without HOST_DATA_ROOT (Premiere needs
+    # absolute host paths so it can find the originals on the investigator's
+    # machine). Set a stable value and bust the lru_cache so get_settings()
+    # picks it up.
+    monkeypatch.setenv("HOST_DATA_ROOT", "/host/data")
+    get_settings.cache_clear()
     async with sessionmaker_() as s:
         incident = Incident(id=new_id(), name="case", created_at=datetime.now(timezone.utc))
         s.add(incident)
@@ -154,9 +162,12 @@ async def test_assembly_export_two_tracks_three_clips_one_marker(
 async def test_incident_export_includes_assembly_alongside_groups(
     client: AsyncClient,
     sessionmaker_: async_sessionmaker[AsyncSession],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Existing incidents without assemblies still export correctly; adding an
     assembly appends an extra <sequence>."""
+    monkeypatch.setenv("HOST_DATA_ROOT", "/host/data")
+    get_settings.cache_clear()
     async with sessionmaker_() as s:
         incident = Incident(id=new_id(), name="i", created_at=datetime.now(timezone.utc))
         s.add(incident)
