@@ -256,6 +256,16 @@ async def _run_one(job_id: int) -> None:
                     )
                     try:
                         await handler(ctx)
+                    except asyncio.CancelledError:
+                        # Worker is shutting down. Leave the row in
+                        # ``processing`` — the boot reconciler will reset it
+                        # to ``pending`` on next start. Do NOT mark failed.
+                        log.info("job_cancelled_on_shutdown", job_id=job_id)
+                        try:
+                            await session.rollback()
+                        except Exception:  # noqa: BLE001
+                            pass
+                        raise
                     except BaseException as exc:
                         tb = traceback.format_exc()
                         try:
@@ -286,6 +296,11 @@ async def _run_one(job_id: int) -> None:
                     except Exception as exc:  # noqa: BLE001
                         # Don't fail the original job; it succeeded. Log loudly.
                         log.error("post_completion_hook_failed", error=str(exc))
+        except asyncio.CancelledError:
+            # Propagate cancellation without touching the job row; the boot
+            # reconciler resets stale ``processing`` rows on next start.
+            log.info("job_cancelled_outer", job_id=job_id)
+            raise
         except BaseException as exc:
             # Last-resort safety net if anything outside the inner try blew up.
             await _mark_failed(job_id, exc)
@@ -719,9 +734,30 @@ async def run_workers(stop: asyncio.Event) -> None:
                     worker_loop(f"vision-{i}", vision_sem, _CLAIM_VISION_SQL, stop)
                 )
             )
+    # Shutdown grace period: give in-flight jobs up to 30 s to finish after
+    # cancellation before we exit hard. CancelledError propagates through any
+    # awaiting subprocess read (W1 makes stream_subprocess cancel-aware so
+    # proc.kill() fires on cancel), so the window is the subprocess teardown
+    # time, not the full job duration.
+    _SHUTDOWN_GRACE_SECONDS = 30
+
     try:
         await stop.wait()
     finally:
         for t in tasks:
             t.cancel()
-        await asyncio.gather(*tasks, return_exceptions=True)
+        if tasks:
+            done, pending = await asyncio.wait(
+                tasks,
+                timeout=_SHUTDOWN_GRACE_SECONDS,
+                return_when=asyncio.ALL_COMPLETED,
+            )
+            if pending:
+                log.warning(
+                    "worker_shutdown_timeout",
+                    still_running=len(pending),
+                    grace_seconds=_SHUTDOWN_GRACE_SECONDS,
+                )
+                for t in pending:
+                    t.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)

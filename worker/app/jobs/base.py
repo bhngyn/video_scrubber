@@ -8,6 +8,7 @@ runner commits at the end and rolls back on exceptions.
 from __future__ import annotations
 
 import asyncio
+import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -113,6 +114,13 @@ async def read_pipe_line(reader: asyncio.StreamReader) -> bytes:
         return await reader.read(exc.consumed)
 
 
+class SubprocessStallError(RuntimeError):
+    """Raised when a subprocess emits no stderr for longer than the configured
+    inactivity window.  Allows the worker to fail a job cleanly rather than
+    leaving a hung ffmpeg process consuming a worker slot indefinitely.
+    """
+
+
 _HANDLERS: dict[JobKind, JobHandler] = {}
 
 
@@ -142,11 +150,22 @@ async def stream_subprocess(
     args: list[str],
     *,
     on_stderr_line: Callable[[str], None] | None = None,
+    inactivity_timeout_s: float | None = None,
 ) -> tuple[int, str, str]:
     """Run a subprocess, streaming stderr line-by-line.
 
     Returns ``(returncode, stdout, stderr)``. stderr is fully captured so the
     caller can write it to a log file.
+
+    ``inactivity_timeout_s`` — if set, a background watchdog checks every 5 s
+    whether the subprocess has emitted any stderr in the last
+    ``inactivity_timeout_s`` seconds.  If the deadline is exceeded the process
+    is killed and :class:`SubprocessStallError` is raised.  ``None`` (default)
+    disables the watchdog so existing callers are unaffected.
+
+    If the coroutine is cancelled from the outside (e.g. a graceful shutdown),
+    the subprocess is killed and ``await proc.wait()`` is called before the
+    cancellation propagates — this ensures we never leak a zombie ffmpeg process.
     """
     proc = await asyncio.create_subprocess_exec(
         *args,
@@ -156,13 +175,16 @@ async def stream_subprocess(
     )
 
     stderr_chunks: list[str] = []
+    last_line_at: float = time.monotonic()
 
     async def drain_stderr() -> None:
+        nonlocal last_line_at
         assert proc.stderr is not None
         while True:
             line = await read_pipe_line(proc.stderr)
             if not line:
                 break
+            last_line_at = time.monotonic()
             decoded = line.decode("utf-8", errors="replace")
             stderr_chunks.append(decoded)
             if on_stderr_line:
@@ -175,9 +197,80 @@ async def stream_subprocess(
         assert proc.stdout is not None
         return await proc.stdout.read()
 
+    async def _watchdog() -> None:
+        """Periodic checker — raises SubprocessStallError when the inactivity
+        deadline is hit.  Runs until cancelled by the finally block after the
+        subprocess exits normally.
+
+        Poll interval is ``min(inactivity_timeout_s / 2, 5)`` so short timeouts
+        (used in tests) are detected quickly without busy-polling at scale.
+        """
+        assert inactivity_timeout_s is not None
+        poll = min(inactivity_timeout_s / 2, 5.0)
+        while True:
+            await asyncio.sleep(poll)
+            idle = time.monotonic() - last_line_at
+            if idle >= inactivity_timeout_s:
+                proc.kill()
+                await proc.wait()
+                raise SubprocessStallError(
+                    f"ffmpeg stalled — no progress for {idle:.0f}s"
+                )
+
     stderr_task = asyncio.create_task(drain_stderr())
     stdout_task = asyncio.create_task(drain_stdout())
-    rc = await proc.wait()
-    stdout_bytes = await stdout_task
-    await stderr_task
-    return rc, stdout_bytes.decode("utf-8", errors="replace"), "".join(stderr_chunks)
+    watchdog_task: asyncio.Task | None = (
+        asyncio.create_task(_watchdog()) if inactivity_timeout_s is not None else None
+    )
+
+    async def _cancel_io_tasks() -> None:
+        for t in (stdout_task, stderr_task):
+            if not t.done():
+                t.cancel()
+                try:
+                    await t
+                except (asyncio.CancelledError, Exception):
+                    pass
+
+    try:
+        # Race the subprocess against the watchdog.  When the watchdog fires it
+        # kills the process (so proc.wait() would return anyway), but we need to
+        # detect the stall *before* we return a misleading rc=−9.  Using
+        # asyncio.wait lets us see the watchdog task complete with an exception
+        # in the same pass that collects the proc exit.
+        wait_targets: list[asyncio.Task] = [
+            asyncio.ensure_future(proc.wait()),
+        ]
+        if watchdog_task is not None:
+            wait_targets.append(watchdog_task)
+
+        done, _pending = await asyncio.wait(
+            wait_targets,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+
+        # Surface any watchdog exception immediately — before draining I/O.
+        for t in done:
+            if t is watchdog_task and not t.cancelled():
+                await _cancel_io_tasks()
+                t.result()  # re-raises SubprocessStallError if set
+
+        # Proc has exited (or watchdog already killed it).  Drain I/O.
+        await proc.wait()  # idempotent; returns cached rc if already done
+        stdout_bytes = await stdout_task
+        await stderr_task
+        rc = proc.returncode if proc.returncode is not None else -1
+        return rc, stdout_bytes.decode("utf-8", errors="replace"), "".join(stderr_chunks)
+    except asyncio.CancelledError:
+        # Cooperative shutdown: kill the child so we don't leave a zombie.
+        proc.kill()
+        await proc.wait()
+        await _cancel_io_tasks()
+        raise
+    finally:
+        if watchdog_task is not None and not watchdog_task.done():
+            watchdog_task.cancel()
+            try:
+                await watchdog_task
+            except (asyncio.CancelledError, SubprocessStallError):
+                pass

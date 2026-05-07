@@ -8,6 +8,7 @@ from fastapi import (
     APIRouter,
     Depends,
     HTTPException,
+    Request,
     UploadFile,
     status,
 )
@@ -17,6 +18,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from video_explorer_common.config import Settings, get_settings
 from video_explorer_common.db.models import Incident, ProcessingJob, Video
 from video_explorer_common.db.session import async_session
+from video_explorer_common.ingest.proxy_validate import (  # noqa: F401 — B1 adds these
+    SourceValidationError,
+    probe_source_or_raise,
+)
 from video_explorer_common.log import bind_contextvars, get_logger
 from video_explorer_common.storage import (
     ensure_incident_layout,
@@ -30,6 +35,11 @@ from app.services.jobs import enqueue_initial_jobs
 
 router = APIRouter(tags=["videos"])
 log = get_logger("backend.videos")
+
+# Accepted video file extensions.  Must match list_test_videos filter.
+_ACCEPTED_EXTENSIONS: frozenset[str] = frozenset(
+    {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts"}
+)
 
 # ---------------------------------------------------------------------------
 # Routes scoped to a parent incident
@@ -58,6 +68,7 @@ async def list_videos(
 )
 async def upload_video(
     incident_id: str,
+    request: Request,
     file: UploadFile,
     session: AsyncSession = Depends(async_session),
 ) -> VideoRead:
@@ -68,24 +79,67 @@ async def upload_video(
 
     raw_name = file.filename or "video"
     safe_name = sanitize_original_filename(raw_name)
-    ensure_incident_layout(incident_id)
 
+    # Reject unsupported extensions before touching the filesystem.
+    if Path(safe_name).suffix.lower() not in _ACCEPTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported extension; accepted: {sorted(_ACCEPTED_EXTENSIONS)}",
+        )
+
+    ensure_incident_layout(incident_id)
     target_dir = originals_dir(incident_id)
+
+    # Free-space precheck: require at least content_length + 256 MiB headroom.
+    content_length_header = request.headers.get("content-length")
+    if content_length_header is not None:
+        try:
+            content_length = int(content_length_header)
+        except ValueError:
+            content_length = None
+    else:
+        content_length = None
+
+    if content_length is not None:
+        sv = os.statvfs(target_dir)
+        free_bytes = sv.f_bavail * sv.f_frsize
+        headroom = 256 * 1024 * 1024  # 256 MiB
+        if free_bytes < content_length + headroom:
+            raise HTTPException(
+                status_code=413,
+                detail=(
+                    f"Insufficient disk space: {free_bytes} bytes free, "
+                    f"need at least {content_length + headroom} bytes "
+                    f"(content + 256 MiB headroom)"
+                ),
+            )
+
     target = _disambiguate_path(target_dir / safe_name)
 
     bind_contextvars(incident_id=incident_id)
     log.info("video_upload_start", filename=safe_name, target=str(target))
 
     bytes_written = 0
-    async with aiofiles.open(target, "wb") as out:
-        while True:
-            chunk = await file.read(1024 * 1024)
-            if not chunk:
-                break
-            await out.write(chunk)
-            bytes_written += len(chunk)
+    try:
+        async with aiofiles.open(target, "wb") as out:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                await out.write(chunk)
+                bytes_written += len(chunk)
+    except Exception:
+        target.unlink(missing_ok=True)
+        raise
 
     log.info("video_upload_complete", filename=safe_name, bytes=bytes_written)
+
+    # Pre-enqueue validation: reject corrupt/non-video files before registration.
+    try:
+        probe_source_or_raise(target)
+    except SourceValidationError as exc:
+        target.unlink(missing_ok=True)
+        raise HTTPException(status_code=400, detail=f"Not a valid video: {exc}") from exc
 
     video = await _register_video(
         session,
@@ -128,6 +182,19 @@ async def register_from_path(
         raise HTTPException(status_code=400, detail="Path escapes /test-videos") from None
     if not src.is_file():
         raise HTTPException(status_code=404, detail=f"File not found: {src}")
+
+    # Reject unsupported extensions before touching originals/.
+    if src.suffix.lower() not in _ACCEPTED_EXTENSIONS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Unsupported extension; accepted: {sorted(_ACCEPTED_EXTENSIONS)}",
+        )
+
+    # Pre-enqueue validation: probe the source before copying into originals/.
+    try:
+        probe_source_or_raise(src)
+    except SourceValidationError as exc:
+        raise HTTPException(status_code=400, detail=f"Not a valid video: {exc}") from exc
 
     raw_name = src.name
     safe_name = sanitize_original_filename(raw_name)
@@ -179,7 +246,7 @@ async def list_test_videos(
     for p in sorted(root.rglob("*")):
         if not p.is_file():
             continue
-        if p.suffix.lower() not in {".mp4", ".mov", ".m4v", ".mkv", ".webm", ".avi", ".mts"}:
+        if p.suffix.lower() not in _ACCEPTED_EXTENSIONS:
             continue
         rel = p.relative_to(root)
         try:

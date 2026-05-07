@@ -23,6 +23,8 @@ import pytest
 
 from video_explorer_common.ingest.proxy_validate import (
     ProxyValidationError,
+    SourceValidationError,
+    probe_source_or_raise,
     validate_proxy_or_raise,
 )
 
@@ -100,3 +102,47 @@ def test_ffprobe_missing_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ProxyValidationError) as excinfo:
         validate_proxy_or_raise(Path("/tmp/whatever.mp4"))
     assert "ffprobe not on PATH" in str(excinfo.value)
+
+
+# ---------------------------------------------------------------------------
+# probe_source_or_raise tests
+# ---------------------------------------------------------------------------
+
+
+def test_probe_source_ffprobe_not_on_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    """ffprobe not on PATH → SourceValidationError with a recognizable message."""
+
+    def _missing(*_args: Any, **_kwargs: Any) -> subprocess.CompletedProcess[str]:
+        raise FileNotFoundError("[Errno 2] No such file or directory: 'ffprobe'")
+
+    monkeypatch.setattr(
+        "video_explorer_common.ingest.proxy_validate.subprocess.run", _missing
+    )
+    with pytest.raises(SourceValidationError) as excinfo:
+        probe_source_or_raise(Path("/tmp/source.mp4"))
+    assert "ffprobe not on PATH" in str(excinfo.value)
+
+
+def test_probe_source_nonzero_returncode(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Non-zero ffprobe exit code → SourceValidationError containing the stderr tail."""
+    monkeypatch.setattr(
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
+        _fake_run(returncode=1, stderr="moov atom not found"),
+    )
+    with pytest.raises(SourceValidationError) as excinfo:
+        probe_source_or_raise(Path("/tmp/source.mp4"))
+    assert "moov atom not found" in str(excinfo.value)
+
+
+def test_probe_source_no_video_stream(monkeypatch: pytest.MonkeyPatch) -> None:
+    """rc=0 but no video stream → SourceValidationError mentioning 'no video stream'."""
+    monkeypatch.setattr(
+        "video_explorer_common.ingest.proxy_validate.subprocess.run",
+        _fake_run(
+            returncode=0,
+            stdout='{"streams":[{"codec_type":"audio"}],"format":{}}',
+        ),
+    )
+    with pytest.raises(SourceValidationError) as excinfo:
+        probe_source_or_raise(Path("/tmp/source.mp4"))
+    assert "no video stream" in str(excinfo.value)
