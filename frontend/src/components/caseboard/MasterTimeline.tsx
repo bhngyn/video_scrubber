@@ -133,33 +133,56 @@ function SectionView({
   markersByVideo: Map<string, MarkerRead[]>;
   categories: MarkerCategoryRead[] | undefined;
 }) {
+  const navigate = useNavigate();
   const marksByVideo = useMemo(
     () => projectMomentsToSection(moments, section),
     [moments, section],
   );
   const isSyncGroup = section.kind === "sync-group";
   const sectionDuration = isSyncGroup ? section.duration_seconds : 0;
+  const syncGroupId = isSyncGroup ? section.id.slice("group:".length) : null;
+
+  const headerInner = (
+    <>
+      {isSyncGroup ? (
+        <Users size={11} className="text-accent shrink-0" />
+      ) : null}
+      <span
+        className={cn(
+          "text-prose-xs uppercase tracking-wider",
+          isSyncGroup
+            ? "text-accent group-hover:text-accent-dim"
+            : "text-ink-tertiary",
+        )}
+      >
+        {section.title}
+      </span>
+      <span className="text-prose-xs text-ink-tertiary font-tabular">
+        · {section.lanes.length} lane{section.lanes.length === 1 ? "" : "s"}
+        {isSyncGroup &&
+          ` · ${formatTimecode(section.duration_seconds)} master`}
+      </span>
+    </>
+  );
 
   return (
     <section className="flex flex-col gap-1.5">
-      <header className="flex items-baseline gap-2 px-0.5">
-        {isSyncGroup ? (
-          <Users size={11} className="text-accent shrink-0" />
-        ) : null}
-        <span
-          className={cn(
-            "text-prose-xs uppercase tracking-wider",
-            isSyncGroup ? "text-accent" : "text-ink-tertiary",
-          )}
+      {isSyncGroup && syncGroupId ? (
+        <button
+          type="button"
+          onClick={() =>
+            navigate(`/incidents/${incidentId}/sync-groups/${syncGroupId}`)
+          }
+          title="Open in Sync"
+          className="group flex items-baseline gap-2 px-0.5 text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent rounded-sm"
         >
-          {section.title}
-        </span>
-        <span className="text-prose-xs text-ink-tertiary font-tabular">
-          · {section.lanes.length} lane{section.lanes.length === 1 ? "" : "s"}
-          {isSyncGroup &&
-            ` · ${formatTimecode(section.duration_seconds)} master`}
-        </span>
-      </header>
+          {headerInner}
+        </button>
+      ) : (
+        <header className="flex items-baseline gap-2 px-0.5">
+          {headerInner}
+        </header>
+      )}
       {isSyncGroup && (
         <SectionRuler
           duration={sectionDuration}

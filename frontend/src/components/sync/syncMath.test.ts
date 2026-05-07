@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { computeSnapOffset, formatOffsetSeconds } from "./syncMath";
+import {
+  computeBatchSyncAtMoment,
+  computeSnapOffset,
+  formatOffsetSeconds,
+} from "./syncMath";
 
 describe("computeSnapOffset", () => {
   it("aligns at the same fps with reference offset 0", () => {
@@ -55,6 +59,58 @@ describe("computeSnapOffset", () => {
         markerYFrame: 0,
       })
     ).toBe(0);
+  });
+});
+
+describe("computeBatchSyncAtMoment", () => {
+  it("aligns multiple members to the anchor's currently-displayed frame", () => {
+    const offsets = computeBatchSyncAtMoment({
+      anchor: { memberId: "A", fps: 30, displayedFrame: 100, offsetFrames: 0 },
+      others: [
+        { memberId: "B", fps: 30, displayedFrame: 250 },
+        { memberId: "C", fps: 30, displayedFrame: 40 },
+      ],
+    });
+    // master_t = 100/30. B: 30 * (master_t - 250/30) = -150.
+    // C: 30 * (master_t - 40/30) = +60.
+    expect(offsets).toEqual({ B: -150, C: 60 });
+  });
+
+  it("respects a non-zero anchor offset", () => {
+    const offsets = computeBatchSyncAtMoment({
+      anchor: { memberId: "A", fps: 30, displayedFrame: 100, offsetFrames: 60 },
+      others: [{ memberId: "B", fps: 30, displayedFrame: 250 }],
+    });
+    // master_t = (100+60)/30 = 5.333. B offset = 30 * (5.333 - 8.333) = -90.
+    expect(offsets).toEqual({ B: -90 });
+  });
+
+  it("handles mixed fps", () => {
+    const offsets = computeBatchSyncAtMoment({
+      anchor: { memberId: "A", fps: 30, displayedFrame: 90, offsetFrames: 0 },
+      others: [
+        { memberId: "B", fps: 60, displayedFrame: 240 },
+        { memberId: "C", fps: 24, displayedFrame: 48 },
+      ],
+    });
+    // anchor master_t = 3.0. B: 60*(3 - 4) = -60. C: 24*(3 - 2) = 24.
+    expect(offsets).toEqual({ B: -60, C: 24 });
+  });
+
+  it("returns negative offsets when a video would need to start before t=0", () => {
+    const offsets = computeBatchSyncAtMoment({
+      anchor: { memberId: "A", fps: 30, displayedFrame: 0, offsetFrames: 0 },
+      others: [{ memberId: "B", fps: 30, displayedFrame: 90 }],
+    });
+    expect(offsets.B).toBe(-90);
+  });
+
+  it("returns empty object when the anchor has invalid fps", () => {
+    const offsets = computeBatchSyncAtMoment({
+      anchor: { memberId: "A", fps: 0, displayedFrame: 100, offsetFrames: 0 },
+      others: [{ memberId: "B", fps: 30, displayedFrame: 100 }],
+    });
+    expect(offsets).toEqual({});
   });
 });
 

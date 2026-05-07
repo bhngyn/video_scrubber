@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router-dom";
+import { Route, Routes, useLocation } from "react-router-dom";
 
 import IncidentsList from "./pages/IncidentsList";
 import BrowseMode from "./pages/BrowseMode";
@@ -11,12 +11,15 @@ import ComposeMode from "./pages/AssemblyBuilder";
 import ComposeIndex from "./pages/ComposeIndex";
 import WorkspaceLayout from "./components/workspace/WorkspaceLayout";
 import { CommandPalette } from "./components/CommandPalette";
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { TooltipProvider } from "./components/Tooltip";
 
-export default function App() {
+function AppRoutes() {
+  const location = useLocation();
   return (
-    <TooltipProvider delayDuration={200} skipDelayDuration={400}>
-      <CommandPalette />
+    // Per-route reset: a boundary trip on /incidents/X shouldn't keep showing
+    // the fallback when the user navigates to /incidents/Y.
+    <ErrorBoundary label="App" resetKey={location.pathname}>
       <Routes>
         <Route path="/" element={<IncidentsList />} />
         <Route path="/search" element={<SearchPage />} />
@@ -33,6 +36,15 @@ export default function App() {
           <Route path="deliver" element={<DeliverMode />} />
         </Route>
       </Routes>
+    </ErrorBoundary>
+  );
+}
+
+export default function App() {
+  return (
+    <TooltipProvider delayDuration={200} skipDelayDuration={400}>
+      <CommandPalette />
+      <AppRoutes />
     </TooltipProvider>
   );
 }

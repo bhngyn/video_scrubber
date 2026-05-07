@@ -3,6 +3,7 @@ import { FileVideo, Upload } from "lucide-react";
 
 import { Button } from "@/components/Button";
 import {
+  useFlags,
   useIncidentJobsLive,
   useIncidentVideos,
   useTestVideos,
@@ -18,7 +19,13 @@ interface IngestPanelProps {
 
 export function IngestPanel({ incidentId }: IngestPanelProps) {
   const { data: videos = [], isLoading } = useIncidentVideos(incidentId, { pollMs: 1500 });
-  const { data: testVideos = [] } = useTestVideos(incidentId);
+  const { data: flags } = useFlags();
+  // The /test-videos endpoint already returns [] when DEV_INGEST_FROM_PATH=0,
+  // but skip the request entirely when the flag is off so a hardened install
+  // doesn't generate spurious traffic.
+  const { data: testVideos = [] } = useTestVideos(
+    flags?.dev_ingest_from_path ? incidentId : "",
+  );
   const upload = useUploadVideo(incidentId);
   const [dragHover, setDragHover] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);

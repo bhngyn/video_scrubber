@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, ChevronRight, ExternalLink, Trash2 } from "lucide-react";
+import { ChevronDown, ChevronRight, ExternalLink, RotateCw, Trash2 } from "lucide-react";
 
 import { IngestStrip, IngestSummary } from "@/components/IngestStrip";
 import { MarkerSummary } from "@/components/MarkerSummary";
@@ -8,7 +8,7 @@ import { MatchSummary } from "@/components/MatchSummary";
 import { Button } from "@/components/Button";
 import { DuplicateChip } from "@/components/DuplicateChip";
 import { Modal } from "@/components/Modal";
-import { useDeleteVideo, useVideoJobs } from "@/lib/queries";
+import { useDeleteVideo, useRestartVideoIngest, useVideoJobs } from "@/lib/queries";
 import { truncate } from "@/lib/format";
 import type { VideoRead } from "@/lib/types";
 
@@ -23,11 +23,15 @@ export function VideoRow({ video, incidentId }: VideoRowProps) {
   // per origin). The slow poll here is a safety net for missed events.
   const { data: jobs = [] } = useVideoJobs(video.id, { pollMs: 5000 });
   const del = useDeleteVideo(incidentId);
+  const restartIngest = useRestartVideoIngest(video.id);
   const [expanded, setExpanded] = useState(false);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
 
   const probeReady = jobs.some((j) => j.kind === "probe" && j.status === "ready");
   const failed = jobs.find((j) => j.status === "failed");
+  // Non-ready rows the backend will reset on a restart. Just for the tooltip
+  // count — restart-ingest also creates any missing rows server-side.
+  const nonReady = jobs.filter((j) => j.status !== "ready");
   const dimensions = video.width && video.height ? `${video.width}×${video.height}` : null;
   const fpsLabel = video.fps ? `${formatFps(video.fps)} fps` : null;
   const durationLabel = video.duration_seconds ? formatDuration(video.duration_seconds) : null;
@@ -122,6 +126,23 @@ export function VideoRow({ video, incidentId }: VideoRowProps) {
           <span className="text-xs">
             <IngestSummary jobs={jobs} />
           </span>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={restartIngest.isPending}
+            onClick={() => restartIngest.mutate()}
+            title={
+              nonReady.length === 0
+                ? "Restart ingest (rebuilds any missing job rows)"
+                : `Restart ingest — resets ${nonReady.length} non-ready job(s) and adds any that are missing`
+            }
+          >
+            <RotateCw
+              size={12}
+              className={restartIngest.isPending ? "animate-spin" : ""}
+            />
+            <span className="ml-1 text-xs">Restart</span>
+          </Button>
           <Link
             to={`/incidents/${incidentId}/videos/${video.id}`}
             className={

@@ -111,7 +111,7 @@ export function SyncLane({
         </span>
         {isReference && (
           <span className="px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider bg-accent/10 text-accent">
-            ref
+            anchor
           </span>
         )}
         <span className="font-mono text-ink-secondary">
@@ -123,7 +123,7 @@ export function SyncLane({
         <button
           data-no-drag
           onClick={onPin}
-          title={isReference ? "Reference lane (offset locked at 0)" : "Pin as reference"}
+          title={isReference ? "Anchor lane — other cameras align to this one" : "Pin as anchor"}
           className={
             "p-1 -mx-0.5 rounded " +
             (isReference
@@ -131,7 +131,7 @@ export function SyncLane({
               : "text-ink-tertiary hover:text-ink-primary hover:bg-card")
           }
         >
-          <Pin size={12} />
+          <Pin size={12} fill={isReference ? "currentColor" : "none"} />
         </button>
         {!isReference && (
           <button

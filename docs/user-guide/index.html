@@ -43,6 +43,7 @@
         <li><span class="num">A</span><a href="#appA">Optional: Apple Silicon hardware acceleration</a></li>
         <li><span class="num">B</span><a href="#appB">Troubleshooting</a></li>
         <li><span class="num">C</span><a href="#appC">Hard rules at a glance</a></li>
+        <li><span class="num">D</span><a href="#appD">What's new — May 2026</a></li>
     </ol>
 </section>
 
@@ -113,16 +114,38 @@
     <table>
         <thead><tr><th style="width:35%">Variable</th><th>What it points at</th></tr></thead>
         <tbody>
-            <tr><td><code>TEST_VIDEOS_DIR</code></td><td>The folder on your Mac that holds your source videos. Video Explorer bind-mounts it read-only into the worker container so you can register clips without uploading them through the browser.</td></tr>
+            <tr><td><code>TEST_VIDEOS_DIR</code></td><td>The folder on your computer that holds your source videos. Defaults to <code>./input_videos</code> next to the project — drop your <code>.mp4</code> / <code>.mov</code> files in there. Video Explorer bind-mounts it read-only into the worker container so you can register clips without uploading them through the browser.</td></tr>
             <tr><td><code>HOST_DATA_ROOT</code></td><td>The absolute path of <code>./data</code> in the project. This is the host-side path Video Explorer writes into Premiere XML so Premiere can find your originals when it opens the file.</td></tr>
         </tbody>
     </table>
 
     <h2>Start it</h2>
+
+    <p>If you received Video Explorer as a bundled tarball (the
+    <code>video-explorer.tar.gz</code> handoff), there's nothing to build —
+    docker images and the static frontend are pre-packaged. Extract the
+    archive and run the launcher for your platform:</p>
+
+    <pre><code># macOS / Linux
+./start.sh
+
+# Windows (double-click in Explorer, or from PowerShell)
+.\start.bat</code></pre>
+
+    <p>The first run loads the bundled images into Docker (one-time, ~30
+    seconds) and brings up the stack. Subsequent starts are seconds. See
+    <code>SETUP.md</code> next to the launcher for platform-specific
+    install steps.</p>
+
+    <p>If you're working from the source repository instead, the build
+    command is:</p>
+
     <pre><code>cd /path/to/video-explorer
 docker compose up --build</code></pre>
-    <p>Video Explorer is now reachable at <code>http://localhost:666</code>. The first time, the build downloads
-    base images and may take a few minutes; subsequent starts are quick.</p>
+
+    <p>Either way, Video Explorer is reachable at
+    <code>http://localhost:6666</code> once the launcher reports
+    "Up." Source builds take a few minutes the first time.</p>
 
     <figure class="full">
         <img src="figures/02-system-overview.svg" alt="Container layout"/>
@@ -157,24 +180,49 @@ docker compose up --build</code></pre>
             a video count and creation time.</figcaption>
     </figure>
 
-    <h2>The incident detail page</h2>
-    <p>Click an incident to open it. The page splits into two columns. The left column has
-    three tabs — <strong>Timeline</strong>, <strong>Moments</strong>, and <strong>Markers</strong> — that change what you're looking at
-    across the whole incident. The right rail shows the videos, sync groups, and
-    assemblies that belong to it, plus an inspector when something is selected.</p>
+    <h2>The workspace</h2>
+    <p>Click an incident to open the workspace — the chrome that follows you
+    across every part of working on a case. The header strip shows the
+    incident name, a count strip (videos / markers / matching scenes /
+    assemblies), the scene-match similarity threshold (only visible on
+    surfaces that consume it), and an autosave indicator.</p>
+
+    <p>Below the header is the mode strip — five tabs that jump between the
+    five surfaces of the tool:</p>
+
+    <ul>
+        <li><strong>Browse</strong> — index of the incident. Sub-tabs:
+            <em>Timeline</em> (per-camera lanes on a shared time axis),
+            <em>Scenes</em> (cross-camera moments — same scene from
+            different angles), <em>Markers</em> (every marker across every
+            video), and <em>Types</em> (visual categories — "all police
+            uniforms," "all medical gear" — clustered automatically).</li>
+        <li><strong>Mark</strong> — the per-video review screen. Player on
+            top, multi-resolution timeline below, marker editor on the
+            right.</li>
+        <li><strong>Sync</strong> — multi-camera lanes with click-to-snap
+            offsets. Pick a reference frame on each camera; one click
+            commits the alignment.</li>
+        <li><strong>Compose</strong> — multi-track assembly editor. Drag
+            clips onto numbered tracks; the timeline previews the cut.</li>
+        <li><strong>Deliver</strong> — pre-flight checklist and Premiere
+            XML export.</li>
+    </ul>
 
     <figure class="full bordered">
-        <div class="screen"><img src="screenshots/incident-overview-full.png" alt="Incident page"/></div>
-        <figcaption><span class="fignum">Fig 3.2</span> The incident page. The Timeline tab is
-            the default; sync groups are shown stacked at the top, standalone videos below.</figcaption>
+        <div class="screen"><img src="screenshots/incident-overview-full.png" alt="Workspace"/></div>
+        <figcaption><span class="fignum">Fig 3.2</span> The workspace. Mode
+            strip across the top; Browse mode is the default and shows the
+            sync-grouped timeline with the right rail summarising videos,
+            sync groups, and assemblies.</figcaption>
     </figure>
 
-    <p>From here you can:</p>
+    <p>Common entry points from the right rail:</p>
     <ul>
-        <li><strong>Open a video</strong> by clicking it in the right rail or in the <em>Markers</em> table.</li>
-        <li><strong>Open a sync group</strong> via the <em>Manage</em> button next to it in the right rail.</li>
-        <li><strong>Build an assembly</strong> from the <em>Assemblies</em> section.</li>
-        <li><strong>Deliver</strong> — export Premiere XML — from the bottom-right button.</li>
+        <li><strong>Open a video</strong> by clicking it (jumps to Mark).</li>
+        <li><strong>Open a sync group</strong> via <em>Manage</em> (jumps to Sync).</li>
+        <li><strong>Build an assembly</strong> via <em>Manage</em> on Assemblies (jumps to Compose).</li>
+        <li><strong>Export Premiere XML</strong> from the Deliver tab.</li>
     </ul>
 
     <p>The incident's notes field at the bottom of the page is autosaved as you type. There's
@@ -253,7 +301,7 @@ docker compose up --build</code></pre>
     <h2>If a job fails</h2>
     <p>Most failures come from corrupt source files or unusual codecs. The red segment in
     the strip surfaces the exact ffmpeg error. To retry without re-uploading:</p>
-    <pre><code>curl -X POST http://localhost:666/api/_diag/jobs/&lt;job_id&gt;/requeue</code></pre>
+    <pre><code>curl -X POST http://localhost:6666/api/_diag/jobs/&lt;job_id&gt;/requeue</code></pre>
     <p>The diagnostic API is covered in Appendix B.</p>
 </section>
 
@@ -480,43 +528,64 @@ docker compose up --build</code></pre>
      ============================================================ -->
 <section class="chapter" id="ch9" data-title="Scene matching and moments">
     <h1 class="chapter-title"><span class="num">Chapter 9</span>Scene matching and moments</h1>
-    <p class="lede">When ingest is done, Video Explorer computes a <em>perceptual hash</em> per frame across every
-    video in an incident. Frames that look the same get the same hash — that's how it
-    knows to cluster them.</p>
+    <p class="lede">After ingest, Video Explorer computes a 384-dimensional
+    visual embedding for every sampled frame across every video in an
+    incident, using the open-source DINOv2 vision model. Frames that
+    capture the same scene end up close together in this embedding
+    space — that's how the system clusters them.</p>
 
     <figure class="full">
-        <img src="figures/10-phash-distance.svg" alt="Perceptual hash distance"/>
-        <figcaption><span class="fignum">Fig 9.1</span> Two frames, two perceptual hashes. The
-            number of differing bits is the distance.</figcaption>
+        <img src="figures/10-phash-distance.svg" alt="Visual similarity"/>
+        <figcaption><span class="fignum">Fig 9.1</span> Two frames, two
+            visual embeddings. The cosine similarity between the two
+            vectors (closer to 1.0 = more similar) is the match score.</figcaption>
     </figure>
 
     <h2>Where this shows up</h2>
 
     <h3>The witnesses strip on the video page</h3>
-    <p>Above the timeline on Video Review, the witnesses strip shows the closest matching
-    frames in <em>other</em> videos at the playhead's current position. As you scrub, this strip
-    updates. Click to seek; shift-click for multi-angle.</p>
+    <p>Above the timeline on Mark mode, the witnesses strip shows the
+    closest matching frames in <em>other</em> videos at the playhead's
+    current position. As you scrub, this strip updates. Click to seek;
+    shift-click to open the multi-angle player with all witnesses
+    side-by-side.</p>
 
-    <h3>The Moments tab on the incident page</h3>
+    <h3>The Scenes tab on Browse mode</h3>
     <figure class="full bordered">
-        <div class="screen"><img src="screenshots/caseboard-moments.png" alt="Moments tab"/></div>
-        <figcaption><span class="fignum">Fig 9.2</span> The Moments tab lists scene clusters.
-            Each row shows one cluster and the videos that contributed witness frames.</figcaption>
+        <div class="screen"><img src="screenshots/caseboard-moments.png" alt="Scenes tab"/></div>
+        <figcaption><span class="fignum">Fig 9.2</span> The Scenes tab on
+            Browse mode lists cross-camera <em>moments</em> — clusters of
+            frames from different videos that the system flagged as
+            showing the same scene. Each row is a moment; click to inspect
+            or open all witnesses in the multi-angle player.</figcaption>
     </figure>
 
-    <h2>Reading confidence pips</h2>
-    <p>Each witness has a small confidence pip telling you how close the match is, by
-    Hamming distance:</p>
-    <ul>
-        <li><strong>Solid</strong> — distance ≤ 4. Treat as the same scene.</li>
-        <li><strong>Hollow</strong> — distance ≤ 8. Probably the same scene; worth a glance.</li>
-        <li><strong>Faint</strong> — distance &gt; 8. Possible match; expect false positives.</li>
-    </ul>
+    <h2>The similarity threshold</h2>
+    <p>The threshold chip in the workspace header (visible on Browse,
+    Mark, and Compose) sets the cosine-similarity floor for what counts
+    as a match. Default is <strong>0.85 (balanced)</strong>; higher is
+    stricter, lower surfaces more matches at the cost of more false
+    positives. Tighten when you're trying to confirm specific cross-angle
+    pairs; loosen when you're prospecting for any related footage.</p>
 
     <h2>What this is not</h2>
-    <p>Perceptual hashing matches the <em>look</em> of frames, not their content. Two unrelated
-    sunsets will match. Two shots of the same person from different angles probably won't.
-    Use it as a hint for where to look, not as a finding.</p>
+    <p>Visual embeddings cluster by what frames <em>look like</em>, not
+    by their semantic content. Two unrelated sunsets will rank highly.
+    Two shots of the same person against different backgrounds may not.
+    Use it as a hint for where to look, not as a finding. Earlier
+    versions of Video Explorer used 64-bit DCT perceptual hashes for the
+    same task; DINOv2 cosine handles cross-angle matches that DCT
+    silently missed, but the same caveat applies.</p>
+
+    <h2>Visual search across the incident</h2>
+    <p>Press <kbd>F</kbd> in Mark mode to draw a rectangle on the current
+    frame. Video Explorer embeds the crop and ranks every other frame
+    in the incident by similarity, surfacing the top hits in a result
+    panel. <kbd>Shift+F</kbd> opens the unified search panel with
+    image-upload as an alternative entry point. Useful for "find every
+    frame where this person appears" or "find every shot of this
+    vehicle" — bounded by what the embedding actually captures, which
+    is appearance, not identity.</p>
 </section>
 
 <!-- ============================================================
@@ -741,19 +810,19 @@ docker compose up -d worker</code></pre>
     (<code>ENABLE_DIAGNOSTICS=1</code>). Some calls worth knowing:</p>
 
     <pre><code># Health check — DB, ffmpeg, paths, job counts
-curl http://localhost:666/api/_diag/health/full | jq
+curl http://localhost:6666/api/_diag/health/full | jq
 
 # 20 most recent jobs
-curl http://localhost:666/api/_diag/jobs | jq
+curl http://localhost:6666/api/_diag/jobs | jq
 
 # One job's detail and ffmpeg stderr tail
-curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt; | jq
+curl http://localhost:6666/api/_diag/jobs/&lt;job_id&gt; | jq
 
 # Re-run a failed (or stuck-processing) job
-curl -X POST http://localhost:666/api/_diag/jobs/&lt;job_id&gt;/requeue
+curl -X POST http://localhost:6666/api/_diag/jobs/&lt;job_id&gt;/requeue
 
 # What derived files actually exist for a video
-curl http://localhost:666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></pre>
+curl http://localhost:6666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></pre>
 
     <h2>Logs</h2>
     <ul>
@@ -790,8 +859,8 @@ curl http://localhost:666/api/_diag/videos/&lt;video_id&gt;/files | jq</code></p
 
     <h2>When to ask for help</h2>
     <p>Any time a job's ffmpeg stderr is opaque. Capture the output of:</p>
-    <pre><code>curl http://localhost:666/api/_diag/health/full
-curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
+    <pre><code>curl http://localhost:6666/api/_diag/health/full
+curl http://localhost:6666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
     <p>...and include both. It's almost always enough.</p>
 </section>
 
@@ -806,8 +875,11 @@ curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
         <h3>What Video Explorer guarantees</h3>
         <ol>
             <li><strong>Originals are never modified.</strong> Video Explorer never writes to, re-encodes, renames, or
-            moves files in <code>data/incidents/*/originals/</code>. All processing reads from
-            originals and writes only into <code>derived/&lt;video_id&gt;/</code>.</li>
+            moves files in <code>data/originals/&lt;incident_id&gt;/</code>. The worker container has
+            <em>read-only</em> access to that directory at the kernel mount level — even a
+            buggy job code path is physically prevented from writing back to evidence.
+            All processing reads from originals and writes only into
+            <code>data/incidents/&lt;incident_id&gt;/derived/&lt;video_id&gt;/</code>.</li>
 
             <li><strong>Hash before anything else.</strong> A SHA-256 of the original is computed and stored
             before any other ingest job runs. If hashing fails, the video is rejected.
@@ -827,6 +899,99 @@ curl http://localhost:666/api/_diag/jobs/&lt;job_id&gt;</code></pre>
 
     <p class="muted small">If a future workflow ever seems to require touching an original,
     that's a bug. Stop and check.</p>
+</section>
+
+<!-- ============================================================
+                        APPENDIX D — WHAT'S NEW
+     ============================================================ -->
+<section class="chapter appendix" id="appD" data-title="What's new">
+    <h1 class="chapter-title"><span class="num">Appendix D</span>What's new — May 2026</h1>
+    <p class="lede">A summary of changes from the production-readiness
+    audit pass. None affect the day-to-day investigator workflow; all
+    are surfaced here so a colleague reviewing the system understands
+    the current posture.</p>
+
+    <h2>Storage layout</h2>
+    <ul>
+        <li><strong>Originals moved to a top-level directory.</strong>
+            Originals now live at <code>data/originals/&lt;incident_id&gt;/</code>
+            instead of nested under <code>data/incidents/</code>. The
+            schema migration (<code>0010_originals_top_level</code>) moves
+            files and rewrites <code>videos.original_path</code> rows in
+            lockstep; idempotent on re-run.</li>
+        <li><strong>Worker mounts originals read-only.</strong> The
+            top-level layout lets <code>docker-compose.yml</code> bind
+            <code>data/originals</code> as <code>:ro</code> on the worker.
+            Hard rule 1 is now a kernel guarantee, not just a code
+            convention.</li>
+        <li><strong>Source folder renamed.</strong> The default folder
+            you drop input videos into is now <code>./input_videos/</code>
+            (was <code>./test videos/</code>). The container path
+            <code>/test-videos</code> and env-var <code>TEST_VIDEOS_DIR</code>
+            are kept for stability — if you have an existing
+            <code>.env</code>, no change is needed.</li>
+    </ul>
+
+    <h2>Reliability</h2>
+    <ul>
+        <li><strong>Marker categories are FK-enforced.</strong> Creating a
+            marker with an unknown category slug now returns a 422 with
+            an actionable error, instead of silently rendering with the
+            default colour.</li>
+        <li><strong>Ingest jobs no longer retry forever.</strong> The
+            worker now caps each job at five attempts; a poison input
+            settles into <code>failed</code> with the error visible in
+            the UI rather than looping.</li>
+        <li><strong>Premiere XML export refuses on misconfigured paths.</strong>
+            If <code>HOST_DATA_ROOT</code> is unset, the export endpoint
+            returns a 409 with a clear message instead of producing an
+            XML that opens with every clip "media offline" in Premiere.</li>
+        <li><strong>WAL-safe backup.</strong> A new <code>make backup</code>
+            target wraps the official SQLite backup API to produce a
+            consistent snapshot at <code>data/backups/incidents-&lt;UTC&gt;.db</code>.
+            Plain copies of the DB file mid-write produce corrupt output;
+            this command is the only safe way.</li>
+    </ul>
+
+    <h2>Hardening</h2>
+    <ul>
+        <li><strong>Locked-down defaults.</strong> The diagnostic API
+            (<code>/api/_diag/*</code>) and the dev path-ingest UI are
+            <strong>off by default</strong>. To turn them on, flip
+            <code>ENABLE_DIAGNOSTICS=1</code> and/or
+            <code>DEV_INGEST_FROM_PATH=1</code> in <code>.env</code> and
+            restart the stack.</li>
+        <li><strong>Containers run as a non-root user.</strong> Both the
+            backend and worker containers run as a dedicated UID 1000
+            <code>appuser</code> rather than root.</li>
+        <li><strong>Healthchecks and resource limits.</strong> Each
+            service has a Docker healthcheck and a memory ceiling
+            (backend 2 G, worker 8 G, nginx 256 M). A runaway ffmpeg
+            can no longer take down the host.</li>
+        <li><strong>Image-upload guards.</strong> The visual-search
+            endpoint caps query images at 25 MB and 40 megapixels to
+            prevent memory exhaustion via pixel-bomb uploads.</li>
+        <li><strong>Frontend error containment.</strong> Each workspace
+            mode (Mark, Sync, Compose, etc.) is wrapped in an error
+            boundary; a thrown exception in one mode no longer takes
+            down the whole tab — the chrome stays alive and the user
+            can navigate to another mode.</li>
+    </ul>
+
+    <h2>Distribution</h2>
+    <ul>
+        <li><strong>Pre-built tarball.</strong> The handoff distribution
+            now ships pre-built docker images and a static frontend, so
+            colleagues don't need to run <code>npm</code>,
+            <code>pip</code>, or <code>docker build</code>. Extract the
+            tarball, run <code>./start.sh</code> (or
+            <code>start.bat</code> on Windows), visit
+            <code>http://localhost:6666</code>.</li>
+        <li><strong>Pinned dependencies.</strong> All Python and Node
+            dependencies are pinned to exact versions in
+            <code>requirements.txt</code> and <code>package-lock.json</code>,
+            so a build six months later reproduces the same artefact.</li>
+    </ul>
 </section>
 
 </body>

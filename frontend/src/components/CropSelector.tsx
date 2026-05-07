@@ -124,7 +124,16 @@ export function CropSelector({
         </div>
       )}
 
-      <div className="absolute top-2 right-2 flex items-center gap-2">
+      <div
+        className="absolute top-2 right-2 flex items-center gap-2"
+        // Stop pointer events on the toolbar from reaching the parent overlay's
+        // drag handlers — without this, clicking Search/Cancel registers a
+        // pointerdown on the parent which clears the committed rect, and the
+        // subsequent click sees nothing to search.
+        onPointerDown={(e) => e.stopPropagation()}
+        onPointerMove={(e) => e.stopPropagation()}
+        onPointerUp={(e) => e.stopPropagation()}
+      >
         <Button
           variant="primary"
           size="sm"

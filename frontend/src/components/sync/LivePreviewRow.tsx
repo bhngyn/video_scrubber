@@ -1,38 +1,62 @@
 /**
  * Single horizontal row of live <video> tiles, one per sync member, all driven
- * by the shared playhead with their per-member offset_frames. Replaces the old
- * sprite-thumb compare strip + 2x2 playback grid: one surface, real video, full
- * available height.
+ * by the shared playhead with their per-member offset_frames.
  *
- * The "primary" tile is unmuted and drives the master playhead via timeupdate;
- * the rest seek to the playhead each RAF tick. Click "make primary" on any
- * tile to swap.
+ * The **anchor** tile is unmuted, drives the master playhead via timeupdate,
+ * and is the master-time reference (its offset stays put while others move
+ * relative to it). Click the pin to swap which tile is the anchor.
+ *
+ * Drag horizontally on a non-anchor tile body to nudge that camera's offset:
+ * 1 px = 1 frame. Shift = ×10 frames per pixel, Alt = ×fps. Live preview
+ * during the gesture; PATCH commits on pointerup.
  */
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Pin } from "lucide-react";
 
 import { hueForVideo } from "@/components/assembly/colors";
+import { useUpdateSyncMember } from "@/lib/queries";
 import type { SyncGroupRead, VideoRead } from "@/lib/types";
 import { usePlayhead } from "@/store/playhead";
 import { proxyUrl } from "@/timeline/assets";
+import { formatOffsetSeconds } from "./syncMath";
 
 interface Props {
   group: SyncGroupRead;
   videos: VideoRead[];
-  primaryIdx: number;
-  setPrimaryIdx: (i: number) => void;
+  anchorMemberId: string | null;
+  setAnchorMemberId: (memberId: string) => void;
   videoRefs: React.MutableRefObject<(HTMLVideoElement | null)[]>;
+  pendingOffsets: Record<string, number>;
+  setPendingOffsets: React.Dispatch<
+    React.SetStateAction<Record<string, number>>
+  >;
+  focusedMemberId: string | null;
+  setFocusedMemberId: (id: string | null) => void;
 }
 
 export function LivePreviewRow({
   group,
   videos,
-  primaryIdx,
-  setPrimaryIdx,
+  anchorMemberId,
+  setAnchorMemberId,
   videoRefs,
+  pendingOffsets,
+  setPendingOffsets,
+  focusedMemberId,
+  setFocusedMemberId,
 }: Props) {
-  const masterFps = videos[primaryIdx]?.fps ?? 30;
+  const updateMember = useUpdateSyncMember(group.id);
+  const anchorIdx = group.members.findIndex((m) => m.id === anchorMemberId);
+  const safeAnchorIdx = anchorIdx >= 0 ? anchorIdx : 0;
+  const masterFps = videos[safeAnchorIdx]?.fps ?? 30;
 
-  // Drive secondary videos from the playhead.
+  const dragRef = useRef<
+    Record<string, { startX: number; baselineFrames: number; lastNext: number }>
+  >({});
+  const [draggingId, setDraggingId] = useState<string | null>(null);
+
+  // Drive secondary videos from the playhead; honor pendingOffsets so a
+  // mid-drag tile follows the user's hand in real time.
   useEffect(() => {
     let raf = 0;
     const tick = () => {
@@ -42,9 +66,10 @@ export function LivePreviewRow({
         if (!v) return;
         const vid = videos[i];
         if (!vid) return;
-        if (i === primaryIdx) return;
+        if (i === safeAnchorIdx) return;
         const fps = vid.fps ?? masterFps;
-        const targetSec = ph.seconds - m.offset_frames / fps;
+        const offset = pendingOffsets[m.id] ?? m.offset_frames;
+        const targetSec = ph.seconds - offset / fps;
         const tolerance = 1 / Math.max(1, fps);
         if (!ph.playing && Math.abs(v.currentTime - targetSec) > tolerance / 2) {
           v.currentTime = Math.max(0, targetSec);
@@ -58,11 +83,11 @@ export function LivePreviewRow({
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
-  }, [group, videos, primaryIdx, masterFps, videoRefs]);
+  }, [group, videos, safeAnchorIdx, masterFps, videoRefs, pendingOffsets]);
 
-  // Bind primary <video> events so it drives the master playhead.
+  // Bind anchor <video> events so it drives the master playhead.
   useEffect(() => {
-    const v = videoRefs.current[primaryIdx];
+    const v = videoRefs.current[safeAnchorIdx];
     if (!v) return;
     const onTime = () => usePlayhead.getState().setSeconds(v.currentTime);
     const onPlay = () => usePlayhead.getState().setPlaying(true);
@@ -75,7 +100,92 @@ export function LivePreviewRow({
       v.removeEventListener("play", onPlay);
       v.removeEventListener("pause", onPause);
     };
-  }, [primaryIdx, videos.length, videoRefs]);
+  }, [safeAnchorIdx, videos.length, videoRefs]);
+
+  const onTileFocus = (memberId: string) => setFocusedMemberId(memberId);
+
+  const onPointerDown = (
+    e: React.PointerEvent<HTMLDivElement>,
+    memberId: string,
+    isAnchor: boolean,
+  ) => {
+    if (isAnchor) return;
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest("[data-no-drag]")) return;
+    const member = group.members.find((m) => m.id === memberId);
+    if (!member) return;
+    const baseline = pendingOffsets[memberId] ?? member.offset_frames;
+    dragRef.current[memberId] = {
+      startX: e.clientX,
+      baselineFrames: baseline,
+      lastNext: baseline,
+    };
+    setDraggingId(memberId);
+    setFocusedMemberId(memberId);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+  };
+
+  const onPointerMove = (
+    e: React.PointerEvent<HTMLDivElement>,
+    memberId: string,
+  ) => {
+    const drag = dragRef.current[memberId];
+    if (!drag) return;
+    const memberIndex = group.members.findIndex((m) => m.id === memberId);
+    const vid = videos[memberIndex];
+    const fps = vid?.fps ?? 30;
+    let pxPerFrame = 1;
+    if (e.shiftKey) pxPerFrame = 1 / 10;
+    if (e.altKey) pxPerFrame = 1 / Math.max(1, Math.round(fps));
+    const dx = e.clientX - drag.startX;
+    const deltaFrames = Math.round(dx / pxPerFrame);
+    const next = drag.baselineFrames + deltaFrames;
+    drag.lastNext = next;
+    setPendingOffsets((prev) =>
+      prev[memberId] === next ? prev : { ...prev, [memberId]: next },
+    );
+  };
+
+  const onPointerUp = (
+    e: React.PointerEvent<HTMLDivElement>,
+    memberId: string,
+  ) => {
+    const drag = dragRef.current[memberId];
+    if (!drag) return;
+    (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    delete dragRef.current[memberId];
+    setDraggingId(null);
+    const member = group.members.find((m) => m.id === memberId);
+    if (!member) {
+      setPendingOffsets((prev) => {
+        const next = { ...prev };
+        delete next[memberId];
+        return next;
+      });
+      return;
+    }
+    const finalOffset = drag.lastNext;
+    if (finalOffset === member.offset_frames) {
+      setPendingOffsets((prev) => {
+        const next = { ...prev };
+        delete next[memberId];
+        return next;
+      });
+      return;
+    }
+    updateMember.mutate(
+      { id: memberId, offset_frames: finalOffset },
+      {
+        onSettled: () => {
+          setPendingOffsets((prev) => {
+            const next = { ...prev };
+            delete next[memberId];
+            return next;
+          });
+        },
+      },
+    );
+  };
 
   // 7+ tiles in one row become unreadable narrow slivers; wrap instead.
   const wrapAfter = group.members.length > 6;
@@ -90,16 +200,42 @@ export function LivePreviewRow({
       >
         {group.members.map((m, i) => {
           const vid = videos[i];
-          const isPrimary = i === primaryIdx;
+          const isAnchor = i === safeAnchorIdx;
+          const isFocused = focusedMemberId === m.id;
           const accent = vid ? hueForVideo(vid.id).border : "#4cc9f0";
+          const visibleOffset = pendingOffsets[m.id] ?? m.offset_frames;
+          const fps = vid?.fps ?? masterFps;
+          const isDragging = draggingId === m.id;
           return (
             <div
               key={m.id}
+              tabIndex={0}
+              role="group"
+              aria-label={`${vid?.original_filename ?? "camera"}${isAnchor ? " (anchor)" : ""}, offset ${visibleOffset} frames`}
+              onFocus={() => onTileFocus(m.id)}
+              onMouseDown={() => onTileFocus(m.id)}
+              onPointerDown={(e) => onPointerDown(e, m.id, isAnchor)}
+              onPointerMove={(e) => onPointerMove(e, m.id)}
+              onPointerUp={(e) => onPointerUp(e, m.id)}
+              onPointerCancel={(e) => onPointerUp(e, m.id)}
               className={
-                "relative flex-1 min-w-0 min-h-0 bg-black rounded overflow-hidden " +
-                (isPrimary ? "border-2" : "border border-transparent")
+                "relative flex-1 min-w-0 min-h-0 bg-black rounded overflow-hidden outline-none " +
+                "focus-visible:ring-2 focus-visible:ring-accent/60 " +
+                (isAnchor
+                  ? "border-2 cursor-default"
+                  : isDragging
+                    ? "border-2 cursor-grabbing"
+                    : "border border-transparent cursor-grab hover:border-border") +
+                (isFocused && !isAnchor ? " ring-1 ring-accent/40" : "")
               }
-              style={{ borderColor: isPrimary ? accent : undefined }}
+              style={{
+                borderColor: isAnchor ? accent : isDragging ? accent : undefined,
+              }}
+              title={
+                isAnchor
+                  ? "Anchor — other cameras align to this one. Drag a different tile to nudge it."
+                  : "Drag to nudge this camera · Shift = ×10 frames per px · Alt = ×fps"
+              }
             >
               {vid && (
                 <video
@@ -109,13 +245,36 @@ export function LivePreviewRow({
                   src={proxyUrl(group.incident_id, m.video_id)}
                   controls={false}
                   preload="auto"
-                  muted={!isPrimary}
+                  muted={!isAnchor}
                   playsInline
-                  className="absolute inset-0 w-full h-full bg-black object-contain"
+                  className="absolute inset-0 w-full h-full bg-black object-contain pointer-events-none"
                 />
               )}
-              {/* Header overlay: filename + offset + make-primary */}
-              <div className="absolute inset-x-0 top-0 h-6 px-2 flex items-center gap-2 bg-page/70 backdrop-blur-sm text-[11px] pointer-events-none">
+              {/* Header overlay: pin · filename · offset */}
+              <div className="absolute inset-x-0 top-0 h-7 px-2 flex items-center gap-2 bg-page/70 backdrop-blur-sm text-[11px] pointer-events-none">
+                <button
+                  type="button"
+                  data-no-drag
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setAnchorMemberId(m.id);
+                  }}
+                  className={
+                    "pointer-events-auto p-1 -ml-1 rounded shrink-0 " +
+                    (isAnchor
+                      ? "text-accent"
+                      : "text-ink-tertiary hover:text-ink-primary hover:bg-card/80")
+                  }
+                  title={
+                    isAnchor
+                      ? "This is the anchor. Click a different tile's pin to switch."
+                      : "Pin as anchor — other cameras align to this one"
+                  }
+                  aria-label={isAnchor ? "Anchor" : "Pin as anchor"}
+                  aria-pressed={isAnchor}
+                >
+                  <Pin size={13} fill={isAnchor ? "currentColor" : "none"} />
+                </button>
                 <span
                   className="inline-block w-1.5 h-1.5 rounded-full shrink-0"
                   style={{ background: accent }}
@@ -126,26 +285,20 @@ export function LivePreviewRow({
                 >
                   {vid?.original_filename ?? m.video_id.slice(0, 8)}
                 </span>
-                <span className="font-mono text-ink-tertiary">
-                  {m.offset_frames}f
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setPrimaryIdx(i)}
-                  className={
-                    "pointer-events-auto px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wider " +
-                    (isPrimary
-                      ? "bg-accent text-page"
-                      : "bg-card/80 border border-border text-ink-secondary hover:text-ink-primary")
-                  }
-                  title={
-                    isPrimary
-                      ? "This video drives the master playhead"
-                      : "Make this video drive the master playhead"
-                  }
-                >
-                  {isPrimary ? "primary" : "make primary"}
-                </button>
+                {isAnchor ? (
+                  <span className="px-1.5 py-0.5 rounded text-[9px] uppercase tracking-wider bg-accent/15 text-accent font-mono pointer-events-none">
+                    anchor
+                  </span>
+                ) : (
+                  <>
+                    <span className="font-mono text-ink-secondary">
+                      {visibleOffset}f
+                    </span>
+                    <span className="font-mono text-ink-tertiary">
+                      {formatOffsetSeconds(visibleOffset, fps)}
+                    </span>
+                  </>
+                )}
               </div>
             </div>
           );

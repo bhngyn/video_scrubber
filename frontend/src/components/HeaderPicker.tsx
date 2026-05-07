@@ -17,6 +17,7 @@ export interface HeaderPickerItem {
   id: string;
   label: string;
   sublabel?: string;
+  preview?: React.ReactNode;
 }
 
 interface HeaderPickerProps {
@@ -81,8 +82,9 @@ export function HeaderPicker({
         <button
           type="button"
           className={cn(
-            "inline-flex items-center gap-1.5 -mx-1 px-1 py-0.5 rounded",
-            "hover:bg-card transition-colors text-left max-w-full",
+            "inline-flex items-center gap-1.5 h-7 px-2 rounded border border-border",
+            "bg-card/40 hover:bg-card hover:border-border-strong transition-colors",
+            "text-left max-w-full data-[state=open]:bg-card data-[state=open]:border-border-strong",
           )}
           aria-label={`Switch — currently ${current.label}`}
         >
@@ -93,8 +95,8 @@ export function HeaderPicker({
             </span>
           )}
           <ChevronDown
-            size={12}
-            className="text-ink-tertiary shrink-0"
+            size={14}
+            className="text-ink-secondary shrink-0"
             aria-hidden
           />
         </button>
@@ -105,7 +107,7 @@ export function HeaderPicker({
           align="start"
           sideOffset={4}
           className={cn(
-            "z-50 w-[320px] max-w-[calc(100vw-2rem)] rounded-md border border-border",
+            "z-50 w-[400px] max-w-[calc(100vw-2rem)] rounded-md border border-border",
             "bg-card shadow-[var(--shadow-popover)] overflow-hidden",
           )}
           onOpenAutoFocus={(e) => {
@@ -151,7 +153,7 @@ export function HeaderPicker({
                     onMouseEnter={() => setHighlight(i)}
                     onClick={() => commit(it.id)}
                     className={cn(
-                      "w-full text-left px-3 py-1.5 flex items-center gap-2",
+                      "w-full text-left px-3 py-2 flex items-center gap-3",
                       "text-prose-sm transition-colors",
                       isHighlighted ? "bg-panel" : "",
                     )}
@@ -164,6 +166,7 @@ export function HeaderPicker({
                       )}
                       aria-hidden
                     />
+                    {it.preview}
                     <span className="truncate flex-1">{it.label}</span>
                     {it.sublabel && (
                       <span className="text-prose-xs text-ink-tertiary shrink-0">

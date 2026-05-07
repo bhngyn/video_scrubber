@@ -17,7 +17,6 @@ import type {
   AssemblySegmentRead,
   AssemblySegmentUpdate,
   AssemblyUpdate,
-  AudioSyncCandidates,
   AutoClusters,
   BackfillStatus,
   DetectionSummary,
@@ -153,6 +152,26 @@ export function useTestVideos(incidentId: string) {
   });
 }
 
+/** Public, public-safe feature flags surfaced from /api/flags. The dev-ingest
+ *  UI hides itself when ``dev_ingest_from_path`` is false — the backend
+ *  already returns an empty test-videos list and rejects the mutation, but
+ *  hiding the UI prevents user-confusion ("why doesn't the button work?"). */
+export interface AppFlags {
+  dev_ingest_from_path: boolean;
+  diagnostics_enabled: boolean;
+}
+
+export function useFlags() {
+  return useQuery({
+    queryKey: ["flags"] as const,
+    queryFn: () => api.get<AppFlags>("/api/flags"),
+    // Flags are env-driven; cache aggressively. They only change on backend
+    // restart, which also invalidates EventSource and the SPA reload picks
+    // them up.
+    staleTime: 60 * 60_000,
+  });
+}
+
 export function useRegisterFromPath(incidentId: string) {
   const qc = useQueryClient();
   return useMutation({
@@ -197,6 +216,26 @@ export function useDeleteVideo(incidentId: string) {
     onSuccess: () => {
       qc.invalidateQueries({ queryKey: k.videos(incidentId) });
       qc.invalidateQueries({ queryKey: k.incidents });
+    },
+  });
+}
+
+/**
+ * Force-restart the entire ingest pipeline for a video. Resets every
+ * non-ready row to pending AND creates any expected rows that are missing
+ * (DB corruption mid-ingest can leave a video with only hash+probe and no
+ * downstream rows; a job-level requeue can't recover from that).
+ */
+export function useRestartVideoIngest(videoId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      api.post<{ ok: boolean; requeued: number; created: string[] }>(
+        `/api/_diag/videos/${videoId}/restart-ingest`,
+        {},
+      ),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: k.jobs(videoId) });
     },
   });
 }
@@ -554,10 +593,23 @@ export function useJobsLive(
         /* swallow malformed events */
       }
     };
+    // EventSource auto-reconnects on transient drops; an ``error`` event with
+    // ``readyState === CLOSED`` means the browser has given up. Invalidate so
+    // the polling fallback (useVideoJobs, 30s) takes over until the next
+    // mount cycle reopens the stream.
+    const onError = () => {
+      if (es.readyState === EventSource.CLOSED) {
+        (qc as QueryClient).invalidateQueries({
+          queryKey: ["video", videoId, "jobs"],
+        });
+      }
+    };
     es.addEventListener("snapshot", onSnapshot as EventListener);
+    es.addEventListener("error", onError);
 
     return () => {
       es.removeEventListener("snapshot", onSnapshot as EventListener);
+      es.removeEventListener("error", onError);
       es.close();
     };
   }, [videoId, enabled, qc]);
@@ -669,10 +721,24 @@ export function useIncidentJobsLive(
         /* swallow malformed events */
       }
     };
+    const onError = () => {
+      if (es.readyState === EventSource.CLOSED) {
+        // Permanent disconnect — invalidate the incident's job aggregates so
+        // the polling fallback picks up state until the stream reopens.
+        (qc as QueryClient).invalidateQueries({
+          predicate: (q) =>
+            Array.isArray(q.queryKey) &&
+            q.queryKey[0] === "video" &&
+            q.queryKey[2] === "jobs",
+        });
+      }
+    };
     es.addEventListener("snapshot", onSnapshot as EventListener);
+    es.addEventListener("error", onError);
 
     return () => {
       es.removeEventListener("snapshot", onSnapshot as EventListener);
+      es.removeEventListener("error", onError);
       es.close();
     };
   }, [incidentId, enabled, qc]);
@@ -1182,27 +1248,6 @@ export function useDetectionsAtFrame(
       ),
     enabled: Boolean(videoId) && frame >= 0,
     staleTime: 5_000,
-  });
-}
-
-/**
- * Audio cross-correlation sync candidates — the SyncReview page's
- * "Suggest from audio" affordance. On-demand: only enabled when caller
- * passes ``enabled: true`` to skip the upfront ~hundred-ms FFT pass.
- */
-export function useAudioSyncCandidates(
-  incidentId: string,
-  options?: { threshold?: number; enabled?: boolean },
-) {
-  const threshold = options?.threshold ?? 0.3;
-  return useQuery({
-    queryKey: ["incident", incidentId, "audio-sync-candidates", threshold] as const,
-    queryFn: () =>
-      api.get<AudioSyncCandidates>(
-        `/api/incidents/${incidentId}/audio-sync-candidates?threshold=${threshold}`,
-      ),
-    enabled: Boolean(incidentId) && (options?.enabled ?? false),
-    staleTime: 60_000,
   });
 }
 

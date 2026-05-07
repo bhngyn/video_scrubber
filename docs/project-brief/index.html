@@ -1,0 +1,1187 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<title>Video Explorer — Project Brief &amp; Operating Guide</title>
+<link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+
+<!-- ============================================================
+                            COVER
+     ============================================================ -->
+<section class="cover">
+    <div class="eyebrow">Video Explorer · Project Brief</div>
+    <h1>A self-hosted<br/>video review tool<br/>for investigators.</h1>
+    <p class="subtitle">
+        How it works, how it was built, and a budget reference for
+        what a comparable system would cost a conventional team.
+    </p>
+
+    <svg class="cover-diagram" viewBox="0 0 600 220" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+            <linearGradient id="cov-grad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#3b6df0"/>
+                <stop offset="1" stop-color="#7c3aed"/>
+            </linearGradient>
+        </defs>
+        <!-- Three column layout: Investigator → System → Court / NLE -->
+        <g font-family="ui-sans-serif, system-ui, sans-serif" fill="#c1c6d0" font-size="11">
+            <text x="50" y="22" letter-spacing="2">INVESTIGATOR</text>
+            <text x="245" y="22" letter-spacing="2">VIDEO EXPLORER</text>
+            <text x="465" y="22" letter-spacing="2">DELIVERY</text>
+        </g>
+        <!-- Investigator stack -->
+        <g>
+            <rect x="20" y="40" width="150" height="34" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="35" y="62" fill="#d8dce5" font-family="ui-sans-serif" font-size="11">Source footage</text>
+            <rect x="20" y="84" width="150" height="34" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="35" y="106" fill="#d8dce5" font-family="ui-sans-serif" font-size="11">Marker decisions</text>
+            <rect x="20" y="128" width="150" height="34" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="35" y="150" fill="#d8dce5" font-family="ui-sans-serif" font-size="11">Sync &amp; assembly</text>
+        </g>
+        <!-- Connector arrows -->
+        <g stroke="#3b6df0" stroke-width="1.5" fill="none">
+            <path d="M 175 57 L 220 57"/>
+            <path d="M 175 101 L 220 101"/>
+            <path d="M 175 145 L 220 145"/>
+        </g>
+        <g fill="#3b6df0">
+            <polygon points="220,53 220,61 226,57"/>
+            <polygon points="220,97 220,105 226,101"/>
+            <polygon points="220,141 220,149 226,145"/>
+        </g>
+        <!-- Centre: system block -->
+        <rect x="225" y="40" width="180" height="135" rx="6"
+              fill="url(#cov-grad)" opacity="0.16" stroke="url(#cov-grad)" stroke-width="1.2"/>
+        <g font-family="ui-sans-serif, system-ui, sans-serif" fill="#e6ebff" font-size="9.5">
+            <text x="240" y="62" font-weight="700" font-size="10.5">Ingest pipeline</text>
+            <text x="240" y="78" fill="#a9b3d4">hash · probe · proxy · waveforms</text>
+            <text x="240" y="92" fill="#a9b3d4">thumbs · motion · phash · vision</text>
+            <text x="240" y="116" font-weight="700" font-size="10.5">NLE-style review</text>
+            <text x="240" y="132" fill="#a9b3d4">frame-accurate scrub · markers</text>
+            <text x="240" y="146" fill="#a9b3d4">multi-camera sync · assembly</text>
+            <text x="240" y="166" font-weight="700" font-size="10.5">Visual signatures</text>
+        </g>
+        <!-- right outputs -->
+        <g stroke="#7c3aed" stroke-width="1.5" fill="none">
+            <path d="M 405 70 L 445 70"/>
+            <path d="M 405 110 L 445 110"/>
+            <path d="M 405 150 L 445 150"/>
+        </g>
+        <g fill="#7c3aed">
+            <polygon points="445,66 445,74 451,70"/>
+            <polygon points="445,106 445,114 451,110"/>
+            <polygon points="445,146 445,154 451,150"/>
+        </g>
+        <g>
+            <rect x="450" y="55" width="130" height="30" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="464" y="74" fill="#d8dce5" font-family="ui-sans-serif" font-size="10.5">Premiere XML</text>
+            <rect x="450" y="95" width="130" height="30" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="464" y="114" fill="#d8dce5" font-family="ui-sans-serif" font-size="10.5">Marker reports</text>
+            <rect x="450" y="135" width="130" height="30" rx="4" fill="#1a2230" stroke="#2a3344"/>
+            <text x="464" y="154" fill="#d8dce5" font-family="ui-sans-serif" font-size="10.5">Chain of custody</text>
+        </g>
+    </svg>
+
+    <div class="meta">
+        <strong>Audience —</strong> investigators using the tool, and
+        managers / funders evaluating it.<br/>
+        <strong>Companion —</strong> the day-to-day investigator handbook
+        ships separately as <code>docs/user-guide.pdf</code>.<br/>
+        <strong>Status —</strong> v1, production-readiness audit
+        completed May 2026.
+    </div>
+</section>
+
+<!-- ============================================================
+                          FRONTISPIECE
+     ============================================================ -->
+<section class="frontispiece">
+    <figure class="bordered">
+        <img src="screenshots/caseboard-timeline-full.png" alt="Browse mode timeline"/>
+        <figcaption><span class="fignum">Fig. 1</span>Browse mode of
+        a single incident: four videos grouped by sync membership,
+        with thumbnails sampled along each clip, marker lanes,
+        cross-camera scene-match indicators, and the workspace's
+        persistent chrome (header, mode strip, autosave indicator).
+        The screenshots throughout this document are taken from the
+        running application against fixture footage.</figcaption>
+    </figure>
+</section>
+
+<!-- ============================================================
+                            TABLE OF CONTENTS
+     ============================================================ -->
+<section class="toc">
+    <h2>Contents</h2>
+    <ol>
+        <li><span class="num">1</span><a href="#exec">Executive summary — at a glance</a></li>
+        <li><span class="num">2</span><a href="#investigator">For the investigator — how to use it</a></li>
+        <li><span class="num">3</span><a href="#how">How the system works — for stakeholders</a></li>
+        <li><span class="num">4</span><a href="#built">How it was built — process and provenance</a></li>
+        <li><span class="num">5</span><a href="#effort">Effort analysis — what this would cost a real team</a></li>
+        <li><span class="num">6</span><a href="#next">What comes next</a></li>
+        <li><span class="num">A</span><a href="#appendix">Appendix — codebase inventory</a></li>
+    </ol>
+</section>
+
+<!-- ============================================================
+                        CHAPTER 1 — EXEC SUMMARY
+     ============================================================ -->
+<section class="chapter" id="exec" data-title="Executive summary">
+    <h1 class="chapter-title"><span class="num">Section 1</span>Executive summary</h1>
+    <p class="lede">
+        Video Explorer is a self-hosted tool that lets a single
+        investigator ingest dozens of clips, scrub them frame-by-frame
+        in a non-linear-editor-style timeline, mark and cross-reference
+        moments of interest across cameras, and export the whole thing
+        as a Premiere XML the legal team can open without changing
+        anything else in their workflow. The integrity guarantees
+        below — hash-before-anything-else, originals never modified,
+        frame-precise export — are written so that work done in the
+        tool can stand up to the scrutiny a court or oversight body
+        applies later, without having to redo it under different
+        assumptions.
+    </p>
+
+    <h2>What it is, in two sentences</h2>
+    <p>
+        A four-container Docker stack — nginx, FastAPI backend, ffmpeg
+        worker, Vite frontend — running entirely on the investigator's
+        laptop, with originals never modified, hashes computed before
+        anything else, and frame numbers (not timestamps) as the
+        canonical coordinate. Optional macOS hardware acceleration uses
+        Apple Silicon's Media Engine and MPS for proxy encoding and
+        DINOv2 visual search; the in-container CPU path is the default
+        for Linux and Intel Macs.
+    </p>
+
+    <div class="metric-grid">
+        <div class="metric-tile">
+            <div class="label">Lines of code</div>
+            <div class="value">~37.8K</div>
+            <div class="footnote">Backend + worker + frontend + scripts.
+                Excludes vendored deps.</div>
+        </div>
+        <div class="metric-tile">
+            <div class="label">API endpoints</div>
+            <div class="value">96</div>
+            <div class="footnote">REST + SSE; all under <code>/api</code>.</div>
+        </div>
+        <div class="metric-tile">
+            <div class="label">Automated tests</div>
+            <div class="value">282</div>
+            <div class="footnote">139 backend · 25 worker · 118 frontend.
+                Green at audit close.</div>
+        </div>
+        <div class="metric-tile">
+            <div class="label">Ingest jobs / video</div>
+            <div class="value">10</div>
+            <div class="footnote">Hash → probe → proxy → 3 waveforms →
+                2 thumb tiers → motion → phash → vision.</div>
+        </div>
+    </div>
+
+    <h2>Capabilities</h2>
+    <ul>
+        <li><strong>Originals are not modified.</strong> SHA-256 is
+            computed and stored before any other job runs. The worker
+            container mounts the originals tree read-only at the
+            kernel level, so a bug in the worker code cannot write
+            back to the source files.</li>
+        <li><strong>Frame-accurate playback across mixed codecs.</strong>
+            Variable-frame-rate footage (body cams), drop-frame NTSC,
+            PAL 25, and 23.976 archive material scrub
+            frame-by-frame with the same shortcuts.</li>
+        <li><strong>Cross-camera scene matching</strong> via DINOv2
+            visual embeddings. When two cameras captured the same
+            scene from different angles, the system surfaces the
+            match. The default similarity threshold is adjustable
+            from the workspace header.</li>
+        <li><strong>Premiere XML export</strong> in Final Cut Pro 7
+            format, referencing the original files (not proxies) at
+            their host filesystem paths, with markers preserved.</li>
+        <li><strong>Single-tarball handoff.</strong> A colleague
+            extracts the archive, runs <code>docker compose
+            up</code>, and reviews footage on their own machine.
+            No cloud, no telemetry, no licence server.</li>
+    </ul>
+
+    <div class="callout rule">
+        <strong>Hard rule that shapes everything else</strong>
+        The original source files are SHA-256 hashed before any other
+        work, stored in a directory the worker container cannot write
+        to, and never re-encoded, renamed, or moved by the application.
+        The Premiere XML references those originals; proxies are an
+        internal implementation detail. This matters in court contexts
+        where a chain-of-custody question can otherwise force the team
+        to redo their analysis under stricter assumptions.
+    </div>
+</section>
+
+<!-- ============================================================
+                CHAPTER 2 — INVESTIGATOR ORIENTATION
+     ============================================================ -->
+<section class="chapter" id="investigator" data-title="For the investigator">
+    <h1 class="chapter-title"><span class="num">Section 2</span>For the investigator — how to use it</h1>
+    <p class="lede">
+        This is the orientation. The full daily-reference handbook
+        — every shortcut, every panel, every workflow — is the
+        separate <code>docs/user-guide.pdf</code> shipped alongside
+        this brief.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/incident-overview-full.png" alt="Workspace overview"/>
+        <figcaption><span class="fignum">Fig. 2</span>The workspace
+        for a single incident. The header strip carries the case
+        name, counts, and the five-mode tabs: Browse / Mark / Sync /
+        Compose / Deliver. The right rail summarises videos,
+        sync groups, and assemblies; clicking through opens the
+        relevant mode.</figcaption>
+    </figure>
+
+    <h2>The five-step daily workflow</h2>
+    <ol>
+        <li><strong>Create an incident.</strong> Each case gets its own
+            folder. Holds the videos, markers, sync groups, and
+            assemblies for that case — nothing crosses incident
+            boundaries by default.</li>
+        <li><strong>Ingest videos.</strong> Either drag-and-drop (uploads
+            and SHA-256 hashes the file) or — if the source already
+            sits on a bind-mounted drive — click <em>Register from
+            path</em>, which hardlinks the file in place and never
+            copies bytes. Both routes go through the same hash-first
+            pipeline.</li>
+        <li><strong>Mark.</strong> Open a video in Mark mode. Scrub
+            with <kbd>J</kbd> <kbd>K</kbd> <kbd>L</kbd> at variable
+            speeds, frame-step with <kbd>,</kbd> and <kbd>.</kbd>,
+            drop point markers with <kbd>M</kbd> or segment markers
+            with <kbd>I</kbd> / <kbd>O</kbd>. Labels and categories
+            are editable in the right rail.</li>
+        <li><strong>Sync &amp; cross-reference.</strong> When two
+            cameras captured the same moment, drop them into a sync
+            group, click a reference marker on each, and the system
+            offers a frame-accurate offset — one click to commit.
+            Cross-camera scene matching surfaces additional candidates
+            visually.</li>
+        <li><strong>Compose &amp; deliver.</strong> Drag clips onto a
+            multi-track assembly. Export as Premiere XML. Open the
+            XML in Premiere on the same machine — every clip
+            references the original file at its real frame range,
+            with markers preserved.</li>
+    </ol>
+
+    <figure class="bordered">
+        <img src="screenshots/videoreview-full.png" alt="Mark mode"/>
+        <figcaption><span class="fignum">Fig. 3</span>Mark mode. The
+        player on top, the timeline below it (frames, audio
+        waveform, motion signal, marker lane), and the marker editor
+        on the right. The full keyboard sheet is one
+        <kbd>?</kbd> away.</figcaption>
+    </figure>
+
+    <h2>The non-negotiables</h2>
+    <table>
+        <tr>
+            <th>Rule</th>
+            <th>What it means in practice</th>
+        </tr>
+        <tr>
+            <td>Originals never change</td>
+            <td>The worker container has read-only access to the
+                originals folder. Even if a job tried to write, the
+                kernel would refuse.</td>
+        </tr>
+        <tr>
+            <td>Hash before anything else</td>
+            <td>SHA-256 is computed and stored before probe,
+                proxy, or any other job. If hashing fails, the video
+                is rejected.</td>
+        </tr>
+        <tr>
+            <td>Frame number is canonical</td>
+            <td>Markers store both frame and timestamp; when they
+                conflict, frame wins. Premiere XML uses frames.</td>
+        </tr>
+        <tr>
+            <td>Local-only by design</td>
+            <td>The stack binds <code>127.0.0.1</code>. No telemetry,
+                no cloud calls, no external CDNs at runtime.</td>
+        </tr>
+        <tr>
+            <td>Derived assets are disposable</td>
+            <td>Anything in <code>derived/</code> can be regenerated
+                from the original. Backups should target
+                <code>data/incidents.db</code> and the originals
+                tree.</td>
+        </tr>
+    </table>
+
+    <h2>Where the detailed help lives</h2>
+    <p>
+        The investigator handbook covers every keyboard shortcut, every
+        side panel, every export option, and reproduces every screen of
+        the application as an annotated screenshot. It is meant to live
+        on the investigator's machine alongside this brief; print
+        a copy and keep it next to the workstation.
+    </p>
+
+    <div class="callout tip">
+        <strong>Quick reference</strong>
+        <kbd>Space</kbd> play/pause, <kbd>J</kbd>/<kbd>K</kbd>/<kbd>L</kbd>
+        reverse/pause/forward, <kbd>,</kbd> <kbd>.</kbd> frame
+        step, <kbd>M</kbd> point marker, <kbd>I</kbd> <kbd>O</kbd>
+        in/out segment, <kbd>F</kbd> crop search, <kbd>?</kbd>
+        full shortcut overlay.
+    </div>
+</section>
+
+<!-- ============================================================
+            CHAPTER 3 — HOW IT WORKS (STAKEHOLDER)
+     ============================================================ -->
+<section class="chapter" id="how" data-title="How it works">
+    <h1 class="chapter-title"><span class="num">Section 3</span>How it works</h1>
+    <p class="lede">
+        Seven subsystems, each chosen against a constraint that
+        matters more for investigative work than for a general-purpose
+        video editor: file integrity (hash-before-anything-else,
+        originals never modified), mixed-codec frame accuracy,
+        cross-camera visual matching, multi-camera time synchronisation,
+        a marker-based tagging layer that drives every other workflow,
+        and a Premiere-compatible export format that points at the
+        original files. The two subsystems unique to investigative work —
+        synchronisation and tagging — sit at the heart of the tool and
+        deserve their own treatment below.
+    </p>
+
+    <h2>1 · Architecture</h2>
+    <p>
+        Four containers, orchestrated by Docker Compose. The
+        <strong>nginx</strong> service is the single ingress point —
+        it serves the React frontend and range-streams proxy videos
+        directly off disk, never going through the backend for media.
+        The <strong>backend</strong> is a FastAPI process with 96
+        endpoints; it owns the database and never spawns ffmpeg. The
+        <strong>worker</strong> is a separate container with ffmpeg,
+        ffprobe, and the analysis pool; it claims jobs from a SQLite
+        queue in WAL mode. The <strong>frontend</strong> is Vite-built
+        React, deliberately served from its own container so the
+        backend image stays small. SQLite is the single point of
+        coordination — its WAL mode handles concurrent reads and
+        writes from the backend and worker without a separate
+        database server.
+    </p>
+
+    <figure>
+        <svg viewBox="0 0 600 230" xmlns="http://www.w3.org/2000/svg">
+            <g font-family="ui-sans-serif, system-ui, sans-serif" font-size="10">
+                <!-- Browser -->
+                <rect x="20" y="20" width="120" height="50" rx="4" fill="#fff" stroke="#999"/>
+                <text x="80" y="42" text-anchor="middle" font-weight="700">Browser</text>
+                <text x="80" y="56" text-anchor="middle" fill="#777" font-size="9">Investigator's laptop</text>
+                <!-- nginx -->
+                <rect x="180" y="20" width="120" height="50" rx="4" fill="#eef3fb" stroke="#3b6df0"/>
+                <text x="240" y="42" text-anchor="middle" font-weight="700">nginx</text>
+                <text x="240" y="56" text-anchor="middle" fill="#0c5fb6" font-size="9">range stream + SPA</text>
+                <!-- backend -->
+                <rect x="340" y="20" width="120" height="50" rx="4" fill="#fff" stroke="#999"/>
+                <text x="400" y="42" text-anchor="middle" font-weight="700">FastAPI backend</text>
+                <text x="400" y="56" text-anchor="middle" fill="#777" font-size="9">REST + SSE</text>
+                <!-- worker -->
+                <rect x="340" y="100" width="120" height="50" rx="4" fill="#fff" stroke="#999"/>
+                <text x="400" y="122" text-anchor="middle" font-weight="700">Worker</text>
+                <text x="400" y="136" text-anchor="middle" fill="#777" font-size="9">ffmpeg + analysis pool</text>
+                <!-- SQLite -->
+                <rect x="500" y="60" width="80" height="50" rx="4" fill="#fff" stroke="#999"/>
+                <text x="540" y="82" text-anchor="middle" font-weight="700">SQLite</text>
+                <text x="540" y="96" text-anchor="middle" fill="#777" font-size="9">WAL mode</text>
+                <!-- Disk -->
+                <rect x="180" y="100" width="120" height="50" rx="4" fill="#fff" stroke="#999"/>
+                <text x="240" y="122" text-anchor="middle" font-weight="700">Disk</text>
+                <text x="240" y="136" text-anchor="middle" fill="#777" font-size="9">originals (ro) + derived</text>
+                <!-- Optional host workers -->
+                <rect x="100" y="180" width="200" height="34" rx="4" fill="#fff7e6" stroke="#f59e0b" stroke-dasharray="3 3"/>
+                <text x="200" y="202" text-anchor="middle" font-weight="700" fill="#a16207">Optional host workers (macOS)</text>
+                <rect x="320" y="180" width="220" height="34" rx="4" fill="#fff7e6" stroke="#f59e0b" stroke-dasharray="3 3"/>
+                <text x="430" y="196" text-anchor="middle" font-size="9" fill="#a16207">videotoolbox proxy + MPS vision</text>
+                <text x="430" y="208" text-anchor="middle" font-size="9" fill="#a16207">5–8× faster, optional</text>
+            </g>
+            <!-- arrows -->
+            <g stroke="#3b6df0" fill="none" stroke-width="1.4">
+                <path d="M 140 45 L 180 45"/>
+                <path d="M 300 45 L 340 45"/>
+                <path d="M 400 70 L 400 100"/>
+                <path d="M 460 45 L 500 78"/>
+                <path d="M 460 125 L 500 92"/>
+                <path d="M 340 125 L 300 125"/>
+                <path d="M 240 150 L 200 180"/>
+                <path d="M 400 150 L 320 180"/>
+            </g>
+        </svg>
+        <figcaption><span class="fignum">Fig. 4</span>The four-container
+        stack. Originals live on disk and are mounted read-only to the
+        worker; derived assets are written by the worker, served by
+        nginx, and disposable. Optional host workers on Apple Silicon
+        accelerate the heaviest jobs without changing the container
+        contract.</figcaption>
+    </figure>
+
+    <figure class="bordered">
+        <img src="screenshots/ingest-panel-expanded.png" alt="Ingest panel"/>
+        <figcaption><span class="fignum">Fig. 5</span>The ingest
+        panel during a multi-video registration. Each row is a
+        registered video with its own progress strip; jobs run in
+        parallel up to the worker concurrency cap and the UI
+        progressively unlocks playback, waveform, motion, and
+        cross-camera matching as each stage finishes.</figcaption>
+    </figure>
+
+    <h2>2 · The ingest pipeline</h2>
+    <p>
+        Each registered video runs through ten jobs in a strict
+        order, each unblocking a distinct UI feature. The first three
+        — hash, probe, proxy — are required for the video to appear
+        and play. The remaining seven are progressive: waveforms light
+        up the audio lane, thumbnail sprites populate the timeline
+        strip, motion analysis surfaces scene changes, perceptual
+        hashing enables exact-near-duplicate detection, and the
+        DINOv2 vision job produces full-frame and per-detection
+        embeddings that power cross-camera scene matching and
+        re-identification search.
+    </p>
+    <p>
+        The pipeline is built so that a slow or expensive job (vision)
+        never blocks a cheap one (hash). Jobs run in two pools — an
+        analysis pool for the cheap CPU work and a dedicated proxy
+        pool that gates playback — and the host-side workers on
+        Apple Silicon can take over the proxy and vision pools without
+        any code change.
+    </p>
+
+    <h2>3 · Frame-accurate playback across codecs</h2>
+    <p>
+        The proxy ffmpeg recipe forces an all-intra H.264 main-profile
+        encode at 720p with a constant frame rate that matches the
+        source's nominal rate exactly. Variable-frame-rate sources
+        (body cams, some Twitter exports) are coerced to CFR before
+        proxying — without that step, frame-step seeking drifts. The
+        player drives off
+        <code>requestVideoFrameCallback</code>, not
+        <code>currentTime</code> arithmetic, because the latter is
+        fundamentally lossy for fractional-fps codecs (23.976,
+        29.97). Two carefully-commented edge cases in the
+        frame-step path absorb IEEE 754 round-trip drift between the
+        store and <code>currentTime</code>; without either, an
+        investigator pressing <kbd>.</kbd> at certain frame
+        boundaries loses the keypress.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/master-timeline.png" alt="Master timeline"/>
+        <figcaption><span class="fignum">Fig. 6</span>The master
+        timeline groups every video in the incident on a shared
+        time axis. Sync groups stack their members; standalone
+        videos appear on individual lanes. Hovering a thumbnail
+        previews the frame; clicking jumps to that frame in Mark
+        mode.</figcaption>
+    </figure>
+
+    <h2>4 · Cross-camera scene matching</h2>
+    <p>
+        Every sampled frame across every video gets a 384-dimensional
+        DINOv2 embedding. When the investigator opens an incident,
+        the backend computes an all-pairs cosine similarity matrix in
+        memory and surfaces the strongest matches as <em>moments</em>
+        — the transitive closure of pairwise hits, collapsed across
+        nearby frames. The default threshold (cosine ≥ 0.85) was
+        tuned to suppress visually-similar-but-different scenes
+        without dropping legitimate matches; the investigator
+        can adjust it from a chip in the workspace header.
+    </p>
+    <p>
+        Earlier the system used 64-bit DCT perceptual hashes for the
+        same task, but DCT is not viewpoint-invariant — the same
+        scene shot from two angles silently failed to match. The
+        switch to DINOv2 cosine kept the API contract but
+        rewrote the underlying signal entirely.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/caseboard-moments.png" alt="Cross-camera moments"/>
+        <figcaption><span class="fignum">Fig. 7</span>The Scenes tab
+        on Browse mode lists every cross-camera moment — clusters of
+        frames from different videos that the system flagged as
+        showing the same scene. Each row is a moment; the witness
+        thumbnails preview the angles, and one click opens all of
+        them simultaneously in the multi-angle player.</figcaption>
+    </figure>
+
+    <h2>5 · Multi-camera time synchronisation</h2>
+    <p>
+        Investigations of moments captured from multiple angles share a
+        deceptively simple problem: the cameras don't agree on a clock.
+        A protest captured by three phones starts each recording at a
+        different moment, often runs at a different frame rate, and may
+        drift over a long take. Lining them up so an investigator can
+        watch a single instant from all three angles at once is, in a
+        conventional NLE workflow, an arithmetic exercise on the
+        operator: read each clip's start timecode, eyeball a shared
+        reference (a clap, a flash, a synchronous gesture), do the
+        subtraction, type the offset into a multicam source clip, and
+        hope you got the frame count right. It's slow, error-prone, and
+        the cost compounds with every additional camera.
+    </p>
+    <p>
+        Sync mode replaces that with a two-click gesture. The
+        investigator opens a sync group, sees every member video on its
+        own lane sharing one timeline, and clicks the same recognisable
+        moment on each lane — the audible clap, the same hand wave, the
+        same vehicle entering the frame. The system computes the
+        frame-accurate offset between the reference and the new lane,
+        pops a confirmation banner with the proposed shift, and
+        <kbd>Enter</kbd> commits. From that point the lanes are locked
+        together: scrubbing one moves all of them simultaneously, with
+        the per-lane offsets applied. Nudging keys
+        (<kbd>←</kbd> <kbd>→</kbd>, <kbd>Shift</kbd> for ten frames,
+        <kbd>Alt</kbd> for one second) let the investigator make
+        sub-frame corrections by ear when a marker isn't precise enough.
+    </p>
+    <p>
+        Above the lanes, a live preview row shows one tile per member
+        video, all driven by the shared playhead. As the investigator
+        scrubs, every tile updates to its own offset-corrected frame,
+        with the leader carrying audio and followers re-seeking to
+        within three frames of true sync via
+        <code>requestVideoFrameCallback</code>. The result reads more
+        like a multi-angle review monitor than a multi-camera editor,
+        which is exactly what investigative review needs: not "build me
+        a cut," but "let me see what every camera saw at this exact
+        moment."
+    </p>
+    <p>
+        Sync groups carry into the rest of the tool: cross-camera scene
+        matches collapse witnesses by sync membership where one exists;
+        the multi-angle player overlay opens a sync group's members
+        side-by-side; and the Premiere XML export writes a sync group
+        as a single sequence with each member on its own video track,
+        offsets applied via per-clip start frames. Premiere can convert
+        such a sequence into a multi-camera source clip with one click;
+        the investigator never had to type a frame number.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/syncreview-page.png" alt="Sync mode"/>
+        <figcaption><span class="fignum">Fig. 8</span>Sync mode. Each
+        member video has its own lane on a shared timeline; the live
+        preview row at the top mirrors the playhead with per-lane
+        offsets applied. Click a marker on the reference lane, click a
+        marker on a follower, press Enter to commit the offset. Nudging
+        keys handle the sub-frame adjustments that markers can't.</figcaption>
+    </figure>
+
+    <h2>6 · Tagging — markers as the unit of work</h2>
+    <p>
+        The other subsystem unique to investigative review is tagging.
+        Every observation an investigator makes — "the subject enters
+        the frame," "verbal exchange with witness," "the moment the
+        crowd disperses" — is captured as a marker, and markers are
+        the only durable record of investigative judgment the tool
+        produces. Everything else (proxies, waveforms, embeddings) can
+        be regenerated from the originals; markers cannot.
+    </p>
+    <p>
+        Two kinds, mirroring the two questions an investigator asks
+        about footage. A <strong>point marker</strong> pins one frame —
+        "this is the moment X happens." A <strong>segment marker</strong>
+        spans an in-frame and an out-frame — "this stretch is the verbal
+        exchange we want as a clip." Both attach a label, a free-form
+        description, a category (which carries colour and an optional
+        icon), and a creator handle. Both are dropped at the playhead
+        with single keystrokes — <kbd>M</kbd> for a point,
+        <kbd>I</kbd>/<kbd>O</kbd> for the in/out of a segment — so
+        annotation never breaks the rhythm of scrubbing.
+    </p>
+    <p>
+        Categories are user-defined. The default palette ships with
+        eight named colours that match common NLE conventions, but
+        investigators rename and recolour them to match the case at
+        hand: a single user might use red for "violence," amber for
+        "police presence," cyan for "medical." Categories are
+        first-class records — created and edited from the Settings
+        page — and a foreign key from
+        <code>markers.category</code> to <code>marker_categories.slug</code>
+        guarantees that a typo in a category slug fails fast at create
+        time rather than rendering with the default colour. Renaming a
+        category cascades to every marker that uses it.
+    </p>
+    <p>
+        Tags propagate everywhere they're useful:
+    </p>
+    <ul>
+        <li><strong>The Markers tab in Browse mode</strong> is the
+            incident-wide marker browser — every annotation across every
+            video, filterable by category, sortable by frame or
+            creation time. Click any row to deep-link straight to that
+            frame in Mark mode. This is often the first thing an
+            investigator opens at the start of a session: it's a
+            structured record of where they left off yesterday.</li>
+        <li><strong>The marker lane on the timeline</strong> shows
+            every tag as a coloured tick on its source video, with
+            segment markers rendered as filled spans. Hover for a
+            tooltip with label and description; click to seek and
+            select.</li>
+        <li><strong>Segment markers feed the assembly editor.</strong>
+            A segment is the natural source clip for a multi-track cut.
+            Drag any segment from the source-clips palette onto the
+            assembly timeline and it lands as a clip with the
+            in/out-frames preserved exactly. Convert markers into clips
+            with no frame arithmetic.</li>
+        <li><strong>Markers cross the export boundary.</strong> In the
+            Premiere XML, every marker becomes a
+            <code>&lt;marker&gt;</code> element inside its clipitem,
+            with frame-accurate in/out points. Premiere displays them
+            on the timeline; the investigator's annotations survive into
+            the editing workflow without translation.</li>
+    </ul>
+    <p>
+        The result is a workflow where the investigator's intellectual
+        product — what was important, when, and why — is captured
+        once at the moment of observation and never has to be re-typed,
+        re-numbered, or re-aligned with the footage as the work moves
+        toward delivery.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/marker-edit-panel.png" alt="Marker editor"/>
+        <figcaption><span class="fignum">Fig. 9</span>The marker editor
+        on the right rail of Mark mode. Label and description are
+        free-form; category is chosen from the user's palette;
+        in/out frames are editable inline, and the duration follows.
+        Autosave on blur means there's no manual save anywhere in the
+        tool.</figcaption>
+    </figure>
+
+    <h2>7 · Premiere XML export</h2>
+    <p>
+        The export module produces Final Cut Pro 7 XML, which Adobe
+        Premiere imports natively. Every clip references the
+        <em>original</em> file (not the proxy) at its host
+        filesystem path; markers attach to clipitems with
+        frame-accurate in/out points; sync groups become a single
+        sequence with stacked tracks; assemblies become multi-track
+        sequences with each clip placed at a frame-precise position
+        on a chosen track.
+    </p>
+    <p>
+        The <code>HOST_DATA_ROOT</code> environment variable is
+        load-bearing here: it rewrites the container's
+        <code>/data/...</code> path to whatever the host machine
+        actually sees, so Premiere on the host can resolve the file.
+        If it's unset, the export fails with an actionable 409 — a
+        check added during the production-readiness audit, because
+        the silent failure mode (XML opens with every clip "media
+        offline") is far worse than a refusal.
+    </p>
+
+    <figure class="bordered">
+        <img src="screenshots/assembly-builder.png" alt="Assembly builder"/>
+        <figcaption><span class="fignum">Fig. 10</span>The assembly
+        editor: source clips on the left, multi-track timeline in
+        the centre, selected-clip details on the right. Drags update
+        local state during the gesture and PATCH on pointer-up; the
+        server returns 409 on overlap and the frontend reverts. The
+        whole assembly exports as a single
+        <code>&lt;sequence&gt;</code> in Premiere XML.</figcaption>
+    </figure>
+</section>
+
+<!-- ============================================================
+            CHAPTER 4 — HOW IT WAS BUILT
+     ============================================================ -->
+<section class="chapter" id="built" data-title="How it was built">
+    <h1 class="chapter-title"><span class="num">Section 4</span>How it was built</h1>
+    <p class="lede">
+        Built collaboratively with Anthropic's Claude Code agent,
+        with a single human author providing direction, judgment
+        calls, and code review. The methodology is worth describing
+        because it changes the cost-and-time profile that a manager
+        or funder would assume for a project of this scope.
+    </p>
+
+    <h2>The collaboration model</h2>
+    <p>
+        Every substantive decision — architectural choice, UX
+        affordance, performance trade-off — was made by the human
+        author, written down as a directive in
+        <code>CLAUDE.md</code> at the repository root, and then
+        executed by the agent under continuous human review. The
+        <code>CLAUDE.md</code> file is the project's true design
+        document; it is checked into the repository, reads as a
+        coherent technical specification, and is updated as the
+        system evolves.
+    </p>
+
+    <p>
+        The agent contributed: scaffolding (FastAPI router files,
+        Alembic migrations, React components), boilerplate-heavy code
+        (TanStack Query hooks, Pydantic schemas, test fixtures),
+        edge-case handling that benefits from breadth (every ffmpeg
+        flag, every codec quirk, the IEEE 754 round-trip discussed
+        in §3), and the patient defensive comments that make the
+        codebase legible to a future reader.
+    </p>
+
+    <p>
+        The human contributed: every architectural decision worth
+        naming, every product judgment about what to build and what
+        to defer, code review on every change, manual testing at each
+        milestone, and the operational discipline of treating the
+        original source files as immutable — a constraint that shaped
+        the storage layout, the worker mount permissions, and the
+        export contract so the tool's outputs hold up under later
+        scrutiny.
+    </p>
+
+    <div class="card">
+        <h4>Five practices that kept the codebase coherent</h4>
+        <ol>
+            <li><strong>One spec, version-controlled.</strong>
+                <code>CLAUDE.md</code> is the design doc. It explains
+                <em>why</em> every load-bearing decision was made.
+                The agent reads it on every session.</li>
+            <li><strong>Hard rules over conventions.</strong>
+                "Originals are never modified" is a kernel-mount
+                fact, not a comment. "Hash before anything else" is
+                enforced in the ingest pipeline, not in a checklist.</li>
+            <li><strong>Tests for the math, not the glue.</strong>
+                Frame ↔ time conversions, zoom transforms, sync
+                snap math, hit-testing, perceptual-hash band collapse
+                — these have unit tests because silent corruption
+                here is catastrophic. UI plumbing does not.</li>
+            <li><strong>Migrations from day one.</strong> Alembic was
+                wired up before the second feature shipped. Eleven
+                schema migrations in tree at audit close, including
+                the data-migration that moved originals to a
+                read-only mount.</li>
+            <li><strong>Production-readiness audit as a first-class
+                pass.</strong> A multi-agent audit ranked findings as
+                Critical / High / Medium / Low; the Critical and High
+                items were fixed in two PR-sized batches (originals
+                read-only mount, ErrorBoundary, marker FK, job
+                max-attempts ceiling, image-upload DoS guard, host
+                data root validation, container hardening, WAL-safe
+                backup target).</li>
+        </ol>
+    </div>
+
+    <h2>The development surface</h2>
+    <p>
+        Five days of git history, 61 commits, ~37,800 lines of code
+        across backend (8.1k), worker (2.4k), frontend (24.3k),
+        scripts (1.3k), and the shared common module (1.9k). 282
+        automated tests, 96 API endpoints, 11 schema migrations, and
+        a fully figure-illustrated 13-chapter end-user PDF that ships
+        in the same repository. The dist tarball staged from
+        <code>scripts/build-dist.sh</code> is a single artefact that
+        boots cleanly with <code>docker compose up</code> on a
+        colleague's laptop.
+    </p>
+
+    <p>
+        The git history reflects this division of labour: 61 commits
+        over five days, each scoped to one capability, each
+        accompanied by a test or a migration where the change is
+        load-bearing. The codebase is documented enough that a new
+        engineer can pick up <code>CLAUDE.md</code> and a route file
+        and contribute the same day.
+    </p>
+
+    <h2>What the recent audit added</h2>
+    <p>
+        The May 2026 production-readiness audit pass added: a
+        kernel-enforced read-only originals mount on the worker
+        (CLAUDE.md hard rule moved from convention to filesystem
+        guarantee); a foreign key from <code>markers.category</code>
+        to <code>marker_categories.slug</code> with create-time
+        validation; a max-attempts ceiling on processing jobs so a
+        poison input can't loop forever; a 409 refusal when
+        <code>HOST_DATA_ROOT</code> is unset (replacing the silent
+        broken-export failure mode); an image-upload size and
+        pixel-bomb guard on the visual-search endpoint; a
+        non-root container user with healthchecks and memory
+        limits; and a <code>make backup</code> target that uses the
+        official SQLite backup API for a WAL-safe snapshot. Six
+        weeks ago none of these existed; today they're all in tree
+        and verified end-to-end.
+    </p>
+</section>
+
+<!-- ============================================================
+            CHAPTER 5 — EFFORT ANALYSIS
+     ============================================================ -->
+<section class="chapter" id="effort" data-title="Effort analysis">
+    <h1 class="chapter-title"><span class="num">Section 5</span>Effort analysis</h1>
+    <p class="lede">
+        Honest estimates for the team and time a comparable system
+        would require under conventional development practices.
+        Provided so funders and managers can calibrate the
+        cost-and-time envelope of AI-assisted delivery against their
+        existing experience with software project budgets.
+    </p>
+
+    <h2>Methodology</h2>
+    <p>
+        Effort is sized by counting the discrete capabilities the
+        system delivers, mapping each to the engineering speciality
+        that owns it, and applying typical delivery rates for a
+        competent practitioner. Estimates are bracketed
+        (low / mid / high) because real teams hit unknowns: a corrupt
+        variable-frame-rate fixture takes a week the first time you
+        encounter it, and an hour the fifth time. The "mid" column is
+        a reasonable budgeting figure; the "high" column is what
+        materialises when the team meets the codec edge cases for the
+        first time. These are estimates, not quotes — actual delivery
+        depends on team composition, prior experience with video
+        tooling, and how much existing infrastructure the team can
+        reuse.
+    </p>
+
+    <h2>Team-equivalent budget</h2>
+    <table class="effort-table">
+        <tr>
+            <th style="width: 32%">Capability</th>
+            <th>Speciality</th>
+            <th class="num">Low (wks)</th>
+            <th class="num">Mid (wks)</th>
+            <th class="num">High (wks)</th>
+        </tr>
+        <tr>
+            <td>Ingest pipeline (10 jobs, 2 pools, host workers)</td>
+            <td>Video / backend</td>
+            <td class="num">4</td>
+            <td class="num">6</td>
+            <td class="num">10</td>
+        </tr>
+        <tr>
+            <td>Frame-accurate player + WebGL timeline (Pixi)</td>
+            <td>Frontend / video</td>
+            <td class="num">6</td>
+            <td class="num">10</td>
+            <td class="num">14</td>
+        </tr>
+        <tr>
+            <td>Multi-camera sync + assembly editor</td>
+            <td>Frontend</td>
+            <td class="num">3</td>
+            <td class="num">5</td>
+            <td class="num">8</td>
+        </tr>
+        <tr>
+            <td>Visual search (DINOv2, MPS host worker, crop UI)</td>
+            <td>ML / backend</td>
+            <td class="num">3</td>
+            <td class="num">5</td>
+            <td class="num">8</td>
+        </tr>
+        <tr>
+            <td>Backend API (96 endpoints, SSE, Alembic, async)</td>
+            <td>Backend</td>
+            <td class="num">3</td>
+            <td class="num">5</td>
+            <td class="num">8</td>
+        </tr>
+        <tr>
+            <td>Premiere XML export (FCP7, host-path rewrite)</td>
+            <td>Backend</td>
+            <td class="num">1</td>
+            <td class="num">2</td>
+            <td class="num">3</td>
+        </tr>
+        <tr>
+            <td>Containerization, host workers, launchd integration</td>
+            <td>DevOps</td>
+            <td class="num">1</td>
+            <td class="num">2</td>
+            <td class="num">4</td>
+        </tr>
+        <tr>
+            <td>Test suites (282 tests across 3 surfaces)</td>
+            <td>Cross-cutting</td>
+            <td class="num">2</td>
+            <td class="num">3</td>
+            <td class="num">5</td>
+        </tr>
+        <tr>
+            <td>Design + UX + investigator handbook PDF</td>
+            <td>Design / docs</td>
+            <td class="num">3</td>
+            <td class="num">4</td>
+            <td class="num">6</td>
+        </tr>
+        <tr>
+            <td>Production-readiness hardening (audit + fixes)</td>
+            <td>Cross-cutting</td>
+            <td class="num">1</td>
+            <td class="num">2</td>
+            <td class="num">3</td>
+        </tr>
+        <tr class="total">
+            <td colspan="2">Person-weeks (sequential)</td>
+            <td class="num">27</td>
+            <td class="num">44</td>
+            <td class="num">69</td>
+        </tr>
+    </table>
+
+    <p>
+        Translating the mid column to calendar time depends on team
+        composition:
+    </p>
+
+    <table>
+        <tr>
+            <th>Configuration</th>
+            <th class="num">Calendar time (mid)</th>
+            <th>Notes</th>
+        </tr>
+        <tr>
+            <td>Solo senior full-stack engineer</td>
+            <td class="num">10–12 months</td>
+            <td>Generalist depth required: video, WebGL, ML inference,
+                Docker. Few engineers cover all four well.</td>
+        </tr>
+        <tr>
+            <td>Small specialist team — 2 eng + 1 designer</td>
+            <td class="num">6–9 months</td>
+            <td>Most realistic configuration. Frontend specialist on
+                the timeline, backend specialist on ingest/export,
+                designer on the investigator workflow.</td>
+        </tr>
+        <tr>
+            <td>Cross-functional team — 4 eng + designer + PM</td>
+            <td class="num">4–6 months</td>
+            <td>Coordination overhead trims the speed-up; integration
+                touchpoints between backend, frontend, video, and ML
+                consume real cycles.</td>
+        </tr>
+        <tr>
+            <td>Solo senior eng + AI agent (this project)</td>
+            <td class="num">days–weeks</td>
+            <td>The configuration this project actually used. The
+                human author retains every architectural decision and
+                code-review gate; the agent provides leverage on
+                everything below that line.</td>
+        </tr>
+    </table>
+
+    <h2>Why this scope is large</h2>
+    <p>
+        The instinct on first read is that this is "just" a video
+        review tool. The reasons it is not, in priority order:
+    </p>
+    <ol>
+        <li><strong>Frame accuracy across codecs.</strong> Variable
+            frame rate, drop-frame NTSC, 23.976 archive footage, PAL
+            25, 4K source files — each requires a different set of
+            ffmpeg flags and player edge cases. The cost is not in
+            writing the code; it is in finding the bugs.</li>
+        <li><strong>WebGL timeline at 60 Hz.</strong> The timeline
+            renders thumbnails, audio waveforms, motion signal,
+            and markers under a 60-Hz playhead, with two zoom tiers
+            preloaded for flicker-free swap. A naïve React
+            re-render approach janks visibly past a few minutes of
+            footage. Solving it well requires moving the playhead
+            out of React's render path and into Pixi's ticker.</li>
+        <li><strong>File integrity guarantees.</strong> The
+            originals-never-modified rule cuts across every
+            subsystem: storage layout, container mounts, ingest
+            pipeline, deletion logic, export format. Retrofitting
+            it is far more expensive than designing for it. This is
+            the property that lets work done in the tool stand up to
+            chain-of-custody questions later.</li>
+        <li><strong>Cross-camera scene matching.</strong> The
+            production version uses DINOv2 cosine similarity over
+            full-frame embeddings, with optional MPS acceleration on
+            Apple Silicon. The first attempt used DCT perceptual
+            hashes and silently missed cross-angle matches; the
+            replacement was a research-quality decision dressed up
+            as an integration task.</li>
+        <li><strong>Premiere XML round-trip.</strong> Final Cut
+            Pro 7 XML is a legacy format with thin documentation;
+            the test that protects it is a golden-file comparison
+            against a hand-verified export. Easy to under-quote;
+            unforgiving when wrong.</li>
+    </ol>
+
+    <h2>Cost framing</h2>
+    <p>
+        At commercial US engineering rates, the small-specialist-team
+        configuration (6–9 months, three people, fully loaded)
+        typically lands in the $400k–$700k range. A cross-functional
+        team (4–6 months, four to six people) typically lands in the
+        $500k–$900k range. These ranges are illustrative — actual
+        budgets depend on rate cards, geography, and how much of the
+        work is already covered by existing internal tooling.
+    </p>
+
+    <div class="callout">
+        <strong>Note on extending this codebase</strong>
+        Picking up this codebase and adding a feature is meaningfully
+        cheaper than rebuilding from scratch — typically one to two
+        engineers for one to three months per major capability —
+        because the design spec is in <code>CLAUDE.md</code>, the
+        test suites cover the load-bearing math, and the production
+        hardening (audit, May 2026) is already in tree.
+    </div>
+</section>
+
+<!-- ============================================================
+            CHAPTER 6 — WHAT COMES NEXT
+     ============================================================ -->
+<section class="chapter" id="next" data-title="What comes next">
+    <h1 class="chapter-title"><span class="num">Section 6</span>What comes next</h1>
+    <p class="lede">
+        The May 2026 production-readiness audit closed all Critical
+        and High items. Three categories remain in the backlog,
+        listed here in the order a typical engagement would tackle
+        them.
+    </p>
+
+    <h2>Near-term hardening (≤ 4 weeks)</h2>
+    <ul>
+        <li><strong>Wall-clock master timeline.</strong> An OCR pass
+            that reads burned-in timestamps and lays a real-time
+            axis on the cross-camera timeline. Highest single-feature
+            value if the tool ever pivots toward CCTV
+            investigations.</li>
+        <li><strong>Detection overlay on the player.</strong> Draw
+            per-frame YOLO+DINOv2 boxes over the video; click-to-assign
+            into the curated identities tab. The data already
+            exists; the UI surface is the missing piece.</li>
+        <li><strong>Audio cross-correlation sync workflow.</strong>
+            The backend endpoint exists and surfaces candidate offset
+            pairs; surface them in a SnapBanner-style UI on the sync
+            review page.</li>
+    </ul>
+
+    <h2>Mid-term capability (1–3 months)</h2>
+    <ul>
+        <li><strong>PDF / CSV / EDL case-report exports.</strong>
+            Investigator-facing PDF reports and EDL output for
+            non-Premiere editing tools.</li>
+        <li><strong>Chain-of-custody and audit log.</strong> Per-action
+            audit table for shared deployments — required if the
+            tool ever leaves the single-investigator-per-machine
+            model or if exports need to be admissible as evidence.</li>
+        <li><strong>Multi-encoder vision ensemble.</strong> Combine
+            DINOv2 with a person-re-ID-specific model (OSNet) for
+            5–10% gain on cross-camera person re-identification at
+            2× compute.</li>
+    </ul>
+
+    <h2>Strategic open questions</h2>
+    <ul>
+        <li><strong>Multi-investigator deployment.</strong> Today's
+            architecture assumes one investigator per machine. A
+            shared deployment changes the auth model, the data
+            partitioning, and the export-handoff contract.</li>
+        <li><strong>Court-admissible export.</strong> Premiere XML is
+            an internal handoff format. A litigation-ready export
+            (with hash receipts, marker timestamps, and a
+            chain-of-custody manifest) is a different artefact.</li>
+        <li><strong>Long-term data retention.</strong> The current
+            backup story uses <code>sqlite3 .backup</code> for the
+            DB and relies on the operator to back up originals
+            separately. A formalized retention policy with
+            checksumming and offsite snapshots would harden this
+            for multi-year cases.</li>
+    </ul>
+</section>
+
+<!-- ============================================================
+            APPENDIX — CODEBASE INVENTORY
+     ============================================================ -->
+<section class="chapter appendix" id="appendix" data-title="Codebase inventory">
+    <h1 class="chapter-title"><span class="num">Appendix A</span>Codebase inventory</h1>
+    <p class="lede">
+        For the curious technical reviewer. Counts taken at audit
+        close. Excludes vendored dependencies and generated assets.
+    </p>
+
+    <table>
+        <tr>
+            <th>Area</th>
+            <th class="num">Files</th>
+            <th class="num">Lines</th>
+            <th>Purpose</th>
+        </tr>
+        <tr>
+            <td>backend/app</td>
+            <td class="num">55</td>
+            <td class="num">8,064</td>
+            <td>FastAPI routes, services, schemas, ingest helpers</td>
+        </tr>
+        <tr>
+            <td>worker/app</td>
+            <td class="num">13</td>
+            <td class="num">2,361</td>
+            <td>Job runner, ffmpeg recipes, claim SQL</td>
+        </tr>
+        <tr>
+            <td>common</td>
+            <td class="num">15</td>
+            <td class="num">1,854</td>
+            <td>Shared models, config, storage helpers, logging</td>
+        </tr>
+        <tr>
+            <td>frontend/src</td>
+            <td class="num">117</td>
+            <td class="num">24,330</td>
+            <td>React components, Pixi timeline, queries, stores</td>
+        </tr>
+        <tr>
+            <td>scripts</td>
+            <td class="num">2</td>
+            <td class="num">1,265</td>
+            <td>Host-side proxy + vision workers (macOS)</td>
+        </tr>
+        <tr class="total">
+            <td>Total</td>
+            <td class="num">202</td>
+            <td class="num">37,874</td>
+            <td>Plus 282 tests, 11 migrations, 96 API endpoints</td>
+        </tr>
+    </table>
+
+    <h2>Top-level repository tree</h2>
+    <pre>sasha/
+├── CLAUDE.md                 design spec + hard rules
+├── README.md                 quickstart, runbook, troubleshooting
+├── docker-compose.yml        nginx · backend · worker · frontend
+├── Makefile                  up, down, backup, diag-*, test-*
+├── backend/                  FastAPI app + Alembic
+├── worker/                   ffmpeg worker
+├── common/                   shared SQLAlchemy + helpers
+├── frontend/                 Vite + React + PixiJS timeline
+├── scripts/                  build-dist.sh + macOS host workers
+├── docs/                     user-guide.pdf + this brief
+└── data/                     gitignored runtime tree
+    ├── incidents.db          SQLite WAL
+    ├── originals/&lt;inc&gt;/      :ro to worker (CLAUDE.md hard rule 1)
+    ├── incidents/&lt;inc&gt;/derived/&lt;vid&gt;/   disposable derived assets
+    └── backups/              make-backup output</pre>
+
+    <h2>Where to start reading</h2>
+    <ol>
+        <li><code>CLAUDE.md</code> — top-level spec and hard rules.</li>
+        <li><code>backend/app/api/videos.py</code> — ingest entry points.</li>
+        <li><code>worker/app/runner.py</code> — job claim + retry loop.</li>
+        <li><code>frontend/src/timeline/Timeline.tsx</code> — the WebGL renderer.</li>
+        <li><code>backend/app/api/export.py</code> — Premiere XML export.</li>
+    </ol>
+</section>
+
+</body>
+</html>

@@ -36,6 +36,7 @@ import {
 import { AppShell } from "@/components/AppShell";
 import { AutosaveIndicator } from "@/components/AutosaveIndicator";
 import { Button } from "@/components/Button";
+import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { ThresholdChip } from "@/components/caseboard/ThresholdChip";
 import { MultiAnglePlayer } from "@/components/MultiAnglePlayer";
 import { Modal } from "@/components/Modal";
@@ -349,9 +350,14 @@ export default function WorkspaceLayout() {
         </Button>
       </div>
 
-      {/* Mode body */}
+      {/* Mode body — wrapped in a per-mode ErrorBoundary so a crash in
+          Mark/Sync/Compose stays contained, leaves the workspace chrome
+          (header, mode strip, multi-angle dock) intact, and clears when
+          the user navigates to another mode. */}
       <div className="flex-1 flex flex-col min-h-0">
-        <Outlet context={{ incident, mode } satisfies WorkspaceContext} />
+        <ErrorBoundary label={`${mode} mode`} resetKey={location.pathname}>
+          <Outlet context={{ incident, mode } satisfies WorkspaceContext} />
+        </ErrorBoundary>
       </div>
 
       {/* Persistent multi-angle dock — survives mode switches */}

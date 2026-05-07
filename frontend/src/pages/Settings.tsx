@@ -466,12 +466,18 @@ function ProxyLocationPanel() {
 
 function ProxyLocationSummary({ info }: { info: ProxyDataRootInfo }) {
   const configured = info.configured_path;
+  // ``info.mount`` is always present at runtime; the optional chain is
+  // defense-in-depth for partially-mocked tests and very early renders.
   const mount = info.mount;
-  const free = mount.free_bytes;
-  const total = mount.total_bytes;
+  const free = mount?.free_bytes;
+  const total = mount?.total_bytes;
+  const healthy = mount?.mount_appears_healthy ?? false;
+  const mountError = mount?.error;
 
+  // ``configured_path`` is ``string | null`` by spec, but tolerate a
+  // missing-or-malformed payload during transient API states.
   const hasExternalConfig =
-    configured !== null && configured.trim() !== "";
+    typeof configured === "string" && configured.trim() !== "";
 
   return (
     <div className="text-sm">
@@ -481,14 +487,14 @@ function ProxyLocationSummary({ info }: { info: ProxyDataRootInfo }) {
           : "Default — proxies live next to your other data"}
       </div>
       <div className="mt-1 flex items-center gap-2 text-xs">
-        {mount.mount_appears_healthy ? (
+        {healthy ? (
           <span className="inline-flex items-center gap-1 text-status-ready">
             <Check size={12} /> Mount healthy
           </span>
         ) : (
           <span className="inline-flex items-center gap-1 text-status-failed">
             <TriangleAlert size={12} /> Mount unhealthy
-            {mount.error ? ` — ${mount.error}` : ""}
+            {mountError ? ` — ${mountError}` : ""}
           </span>
         )}
         {free !== undefined && total !== undefined && (

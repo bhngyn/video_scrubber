@@ -42,6 +42,11 @@ export function useThumbs(
     queryKey: ["thumbs", videoId, tier],
     enabled: enabled && Boolean(incidentId && videoId),
     staleTime: Infinity,
+    // Backend reports the job `ready` then the worker writes the file; on a
+    // cold open the asset query can fire in that window and 404. Retry with
+    // backoff so the lane self-heals instead of staying empty until refresh.
+    retry: 8,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
     queryFn: async () => {
       const manifestUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.json`);
       const spriteUrl = derivedUrl(incidentId, videoId, `thumbs_${tier}.jpg`);
@@ -90,6 +95,8 @@ export function useWaveform(
     queryKey: ["waveform", videoId, tier],
     enabled: enabled && Boolean(incidentId && videoId),
     staleTime: Infinity,
+    retry: 8,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
     queryFn: async () => {
       const url = derivedUrl(incidentId, videoId, `waveform_${tier}.bin`);
       try {
@@ -127,6 +134,8 @@ export function useMotion(incidentId: string, videoId: string, enabled: boolean)
     queryKey: ["motion", videoId],
     enabled: enabled && Boolean(incidentId && videoId),
     staleTime: Infinity,
+    retry: 8,
+    retryDelay: (attempt) => Math.min(1000 * 2 ** attempt, 4000),
     queryFn: async () => {
       const url = derivedUrl(incidentId, videoId, "motion.json");
       try {

@@ -24,7 +24,17 @@ import { computeSnapOffset } from "./syncMath";
 interface Props {
   group: SyncGroupRead;
   videos: VideoRead[];
-  primaryMemberId: string | null;
+  /** Controlled anchor — drives playback/audio AND is the offset reference. */
+  anchorMemberId: string | null;
+  setAnchorMemberId: (memberId: string) => void;
+  /** Controlled optimistic offsets (shared with the tile-drag surface above). */
+  pendingOffsets: Record<string, number>;
+  setPendingOffsets: React.Dispatch<
+    React.SetStateAction<Record<string, number>>
+  >;
+  /** Controlled focused member id (shared with the tile-drag surface above). */
+  focusedMemberId: string | null;
+  setFocusedMemberId: (id: string | null) => void;
 }
 
 interface PendingSnap {
@@ -37,22 +47,21 @@ interface PendingSnap {
   proposedOffset: number;
 }
 
-export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props) {
+export function MultiLaneSyncTimeline({
+  group,
+  videos,
+  anchorMemberId,
+  setAnchorMemberId,
+  pendingOffsets,
+  setPendingOffsets,
+  focusedMemberId,
+  setFocusedMemberId,
+}: Props) {
   const updateMember = useUpdateSyncMember(group.id);
 
-  // Reference (pinned) member: defaults to first.
-  const [referenceMemberId, setReferenceMemberId] = useState<string>(
-    () => group.members[0]?.id ?? ""
-  );
-  useEffect(() => {
-    // If the reference disappears (member removed), fall back to first.
-    if (!group.members.some((m) => m.id === referenceMemberId)) {
-      setReferenceMemberId(group.members[0]?.id ?? "");
-    }
-  }, [group.members, referenceMemberId]);
-
-  // Pending offset overrides (during a drag, before commit) keyed by member id.
-  const [pendingOffsets, setPendingOffsets] = useState<Record<string, number>>({});
+  // The lane timeline calls the anchor member the "reference"; same concept
+  // as the tile-row's anchor, just a different surface.
+  const referenceMemberId = anchorMemberId ?? group.members[0]?.id ?? "";
 
   // Selected landmark per lane (only one across the whole timeline at a time;
   // first click sets the reference candidate, second click triggers snap on
@@ -62,9 +71,6 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
     marker: MarkerRead;
   } | null>(null);
   const [pendingSnap, setPendingSnap] = useState<PendingSnap | null>(null);
-
-  // Focused member id (drives keyboard nudge).
-  const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
 
   // Load markers for every member video.
   const markersQueries = useQueries({
@@ -127,17 +133,22 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
   const totalSec = Math.max(1, endSec - startSec);
   const pxPerSec = Math.max(2, (containerWidth - 16) / totalSec);
 
-  // Master-time position where the current primary's frame 0 lands.
-  const primaryAnchor = useMemo(() => {
-    if (!primaryMemberId) return null;
-    const m = group.members.find((x) => x.id === primaryMemberId);
-    if (!m) return null;
-    const v = videoById.get(m.video_id);
+  // Master-time position where the current anchor's frame 0 lands. Plain
+  // expression (not useMemo) so a missing dep can't ever leave it stale —
+  // the compute is one find + a multiply, memoising it costs more than it
+  // saves.
+  const anchorMember = anchorMemberId
+    ? group.members.find((x) => x.id === anchorMemberId)
+    : null;
+  let primaryAnchor: { leftPx: number; offsetSec: number } | null = null;
+  if (anchorMember) {
+    const v = videoById.get(anchorMember.video_id);
     const fps = Math.max(1, v?.fps ?? 30);
-    const offsetFrames = pendingOffsets[m.id] ?? m.offset_frames;
+    const offsetFrames =
+      pendingOffsets[anchorMember.id] ?? anchorMember.offset_frames;
     const offsetSec = offsetFrames / fps;
-    return { leftPx: (offsetSec - startSec) * pxPerSec, offsetSec };
-  }, [primaryMemberId, group.members, videoById, pendingOffsets, startSec, pxPerSec]);
+    primaryAnchor = { leftPx: (offsetSec - startSec) * pxPerSec, offsetSec };
+  }
 
   // ------------- Marker click handler (snap workflow) -------------
   const handleMarkerClick = (memberId: string, marker: MarkerRead) => {
@@ -432,7 +443,7 @@ export function MultiLaneSyncTimeline({ group, videos, primaryMemberId }: Props)
                   videoSeconds={v.duration_seconds ?? 0}
                   onFocus={() => setFocusedMemberId(m.id)}
                   onMarkerClick={(marker) => handleMarkerClick(m.id, marker)}
-                  onPin={() => setReferenceMemberId(m.id)}
+                  onPin={() => setAnchorMemberId(m.id)}
                   onResetOffset={() => onResetOffset(m.id)}
                   onDragOffsetSeconds={(d) => onDragOffsetSeconds(m.id, d)}
                   onCommitOffset={() => onCommitOffset(m.id)}

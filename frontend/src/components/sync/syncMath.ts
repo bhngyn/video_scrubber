@@ -24,6 +24,38 @@ export function computeSnapOffset(args: {
   return Math.round(fpsY * (masterSeconds - markerYFrame / fpsY));
 }
 
+export interface SyncMomentMember {
+  memberId: string;
+  fps: number;
+  /** Frame this video is currently displaying, in the video's own frame space. */
+  displayedFrame: number;
+}
+
+/**
+ * Batch counterpart to `computeSnapOffset`: given an anchor member and a list
+ * of other members, compute `offset_frames` for each so its currently-
+ * displayed frame lands at the same master time as the anchor's currently-
+ * displayed frame. Powers the "Sync at this moment" header action.
+ */
+export function computeBatchSyncAtMoment(args: {
+  anchor: SyncMomentMember & { offsetFrames: number };
+  others: SyncMomentMember[];
+}): Record<string, number> {
+  const { anchor, others } = args;
+  const out: Record<string, number> = {};
+  if (anchor.fps <= 0) return out;
+  for (const m of others) {
+    out[m.memberId] = computeSnapOffset({
+      fpsX: anchor.fps,
+      markerXFrame: anchor.displayedFrame,
+      offsetX: anchor.offsetFrames,
+      fpsY: m.fps,
+      markerYFrame: m.displayedFrame,
+    });
+  }
+  return out;
+}
+
 /** Format an offset as a signed seconds string with ms precision. */
 export function formatOffsetSeconds(offsetFrames: number, fps: number): string {
   if (fps <= 0) return "0.000s";

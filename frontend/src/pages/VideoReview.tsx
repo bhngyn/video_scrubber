@@ -8,6 +8,7 @@ import {
 import { Copy, Crop, RotateCcw, X } from "lucide-react";
 
 import { HeaderPicker } from "@/components/HeaderPicker";
+import { SpriteThumbnail } from "@/components/SpriteThumbnail";
 import { Player } from "@/player/Player";
 import { Timeline } from "@/timeline/Timeline";
 import { CropSelector, type NormalizedBbox } from "@/components/CropSelector";
@@ -202,13 +203,11 @@ export default function MarkMode() {
   // strip the params so a refresh doesn't re-seek. Capture the source info
   // first so the banner can render after the params are gone from the URL.
   const [searchParams, setSearchParams] = useSearchParams();
-  const deepLinkApplied = useRef(false);
   const [matchSource, setMatchSource] = useState<{
     videoId: string;
     frame: number;
   } | null>(null);
   useEffect(() => {
-    if (deepLinkApplied.current) return;
     if (!video?.fps) return;
 
     const seekRaw = searchParams.get("seek");
@@ -221,7 +220,6 @@ export default function MarkMode() {
       sourceVideo == null &&
       sourceFrameRaw == null
     ) {
-      deepLinkApplied.current = true;
       return;
     }
 
@@ -239,13 +237,15 @@ export default function MarkMode() {
       }
     }
 
+    // Strip the params so a refresh doesn't re-seek and so the next click on
+    // a result that lands on the *same* video still triggers the effect (the
+    // searchParams dep changes from "no seek" → "?seek=N" → "no seek" again).
     const next = new URLSearchParams(searchParams);
     next.delete("seek");
     next.delete("marker");
     next.delete("sourceVideo");
     next.delete("sourceFrame");
     setSearchParams(next, { replace: true });
-    deepLinkApplied.current = true;
   }, [video?.fps, searchParams, setSearchParams]);
 
   // ---- Marker keyboard shortcuts (M / I / O / Enter / Delete / Esc) ----
@@ -459,6 +459,17 @@ export default function MarkMode() {
               v.fps && v.width && v.height
                 ? `${formatFps(v.fps)} fps · ${v.width}×${v.height}`
                 : undefined,
+            preview: (
+              <SpriteThumbnail
+                incidentId={incidentId}
+                videoId={v.id}
+                fps={v.fps ?? 30}
+                frame={0}
+                width={64}
+                tier="1s"
+                className="shrink-0"
+              />
+            ),
           }))}
           onPick={(id) => navigate(`/incidents/${incidentId}/videos/${id}`)}
           searchable
