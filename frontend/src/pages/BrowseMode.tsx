@@ -12,7 +12,7 @@
  */
 import { useMemo } from "react";
 import { useOutletContext } from "react-router-dom";
-import { Clock, MapPin, Sparkles, Users } from "lucide-react";
+import { Clock, MapPin, Repeat, Sparkles, Users } from "lucide-react";
 
 import { MasterTimeline } from "@/components/caseboard/MasterTimeline";
 import { MomentsList } from "@/components/caseboard/MomentsList";
@@ -21,12 +21,15 @@ import { MarkerInspector } from "@/components/caseboard/MarkerInspector";
 import { MomentInspector } from "@/components/caseboard/MomentInspector";
 import { VideoInspector } from "@/components/caseboard/VideoInspector";
 import { RailAtRest } from "@/components/caseboard/RailAtRest";
+import { RepeatsPanel, parseRepeatBandId } from "@/components/caseboard/RepeatsPanel";
+import { RepeatBandInspector } from "@/components/caseboard/RepeatBandInspector";
 import { SuggestedSyncCard } from "@/components/caseboard/SuggestedSyncCard";
 import { TypesTab } from "@/components/caseboard/TypesTab";
 import {
   useAssemblies,
   useIdentities,
   useIncidentAllMarkers,
+  useIncidentRepeats,
   useIncidentSceneMatches,
   useIncidentVideos,
   useJobsByVideo,
@@ -50,7 +53,16 @@ export default function BrowseMode() {
   const selectedMomentId = useCaseBoardSelection((s) => s.selectedMomentId);
   const selectedMarkerId = useCaseBoardSelection((s) => s.selectedMarkerId);
   const selectedVideoId = useCaseBoardSelection((s) => s.selectedVideoId);
+  const selectedRepeatBandId = useCaseBoardSelection(
+    (s) => s.selectedRepeatBandId,
+  );
   const threshold = useCaseBoardSelection((s) => s.threshold);
+  const repeatsHamming = useCaseBoardSelection(
+    (s) => s.repeatsHammingThreshold,
+  );
+  const repeatsMinSegment = useCaseBoardSelection(
+    (s) => s.repeatsMinSegmentSeconds,
+  );
 
   const { data: videos = [] } = useIncidentVideos(id);
   const { data: markers = [] } = useIncidentAllMarkers(id);
@@ -58,6 +70,11 @@ export default function BrowseMode() {
   const { data: syncGroups = [] } = useSyncGroups(id);
   const { data: categories } = useMarkerCategories();
   const { data: scene } = useIncidentSceneMatches(id, threshold);
+  const { data: repeats } = useIncidentRepeats(
+    id,
+    repeatsHamming,
+    repeatsMinSegment,
+  );
   const { data: identities = [] } = useIdentities(id);
   const identitiesCount = identities.length;
 
@@ -77,11 +94,22 @@ export default function BrowseMode() {
     () => markers.find((m) => m.id === selectedMarkerId) ?? null,
     [markers, selectedMarkerId],
   );
+  const selectedRepeat = useMemo(() => {
+    if (!selectedRepeatBandId || !repeats) return null;
+    const parsed = parseRepeatBandId(selectedRepeatBandId);
+    if (!parsed) return null;
+    const group = repeats.groups[parsed.groupIndex];
+    if (!group) return null;
+    const band = group.bands[parsed.bandIndex];
+    if (!band) return null;
+    return { group, band };
+  }, [selectedRepeatBandId, repeats]);
 
   const counts = {
     videos: videos.length,
     markers: markers.length,
     scenes: moments.length,
+    repeats: repeats?.groups.length ?? 0,
     assemblies: assemblies.length,
     types: identitiesCount,
   };
@@ -109,6 +137,7 @@ export default function BrowseMode() {
             </div>
           )}
           {tab === "scenes" && <MomentsList incidentId={id} />}
+          {tab === "repeats" && <RepeatsPanel incidentId={id} />}
           {tab === "markers" && <AllMarkersTable incidentId={id} />}
           {tab === "types" && (
             <div className="h-full flex">
@@ -129,6 +158,13 @@ export default function BrowseMode() {
               incidentId={id}
               marker={selectedMarker}
             />
+          ) : selectedRepeat ? (
+            <RepeatBandInspector
+              key={selectedRepeatBandId ?? ""}
+              incidentId={id}
+              group={selectedRepeat.group}
+              band={selectedRepeat.band}
+            />
           ) : selectedVideoId ? (
             <VideoInspector incidentId={id} videoId={selectedVideoId} />
           ) : (
@@ -144,6 +180,7 @@ interface CountsShape {
   videos: number;
   markers: number;
   scenes: number;
+  repeats: number;
   assemblies: number;
   types: number;
 }
@@ -165,6 +202,7 @@ function Tabs({
   }> = [
     { key: "timeline", label: "Timeline", count: counts.videos, Icon: Clock },
     { key: "scenes", label: "Scenes", count: counts.scenes, Icon: Sparkles },
+    { key: "repeats", label: "Repeats", count: counts.repeats, Icon: Repeat },
     { key: "markers", label: "Markers", count: counts.markers, Icon: MapPin },
     { key: "types", label: "Types", count: counts.types, Icon: Users },
   ];

@@ -27,6 +27,7 @@ import type {
   IncidentCreate,
   IncidentDuplicates,
   IncidentRead,
+  IncidentRepeatedSegments,
   IncidentSceneMatches,
   IncidentSummary,
   IncidentUpdate,
@@ -67,6 +68,14 @@ const k = {
   assembly: (id: string) => ["assembly", id] as const,
   sceneMatches: (incidentId: string, threshold: number) =>
     ["incident", incidentId, "scene-matches", threshold] as const,
+  repeats: (incidentId: string, threshold: number, minSegmentSeconds: number) =>
+    [
+      "incident",
+      incidentId,
+      "repeats",
+      threshold,
+      minSegmentSeconds,
+    ] as const,
   duplicates: (incidentId: string) =>
     ["incident", incidentId, "duplicates"] as const,
   duplicateOf: (videoId: string) => ["video", videoId, "duplicate-of"] as const,
@@ -773,6 +782,38 @@ export function useIncidentSceneMatches(
     queryFn: () =>
       api.get<IncidentSceneMatches>(
         `/api/incidents/${incidentId}/scene-matches?threshold=${threshold}`
+      ),
+    enabled: (options?.enabled ?? true) && Boolean(incidentId),
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * Fetches the per-incident repeated-segment groups (self + cross-video).
+ *
+ * Backend uses brute-force pHash Hamming over ``video_phashes`` rows for
+ * the incident; sub-second at single-investigator scale. The query depends
+ * on every video's ``phash`` job having completed, but unlike scene-matches
+ * we don't piggy-back on the SSE invalidation — phash typically settles
+ * during ingest and the result is stable from then on. The 60s staleTime
+ * matches scene-matches so navigating between tabs feels equivalent.
+ *
+ * ``threshold`` (Hamming, lower = stricter) and ``minSegmentSeconds`` are
+ * both included in the query key so the panel's sliders re-fetch without
+ * invalidating prior results — a previously-tried setting reappears
+ * instantly.
+ */
+export function useIncidentRepeats(
+  incidentId: string,
+  threshold: number = 8,
+  minSegmentSeconds: number = 10,
+  options?: { enabled?: boolean },
+) {
+  return useQuery({
+    queryKey: k.repeats(incidentId, threshold, minSegmentSeconds),
+    queryFn: () =>
+      api.get<IncidentRepeatedSegments>(
+        `/api/incidents/${incidentId}/repeated-segments?threshold=${threshold}&min_segment_seconds=${minSegmentSeconds}`
       ),
     enabled: (options?.enabled ?? true) && Boolean(incidentId),
     staleTime: 60_000,

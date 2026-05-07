@@ -26,6 +26,7 @@ from app.api.jobs_stream import router as jobs_stream_router
 from app.api.marker_categories import router as marker_categories_router
 from app.api.markers import router as markers_router
 from app.api.phash_search import router as phash_search_router
+from app.api.repeated_segments import router as repeated_segments_router
 from app.api.scene_matches import router as scene_matches_router
 from app.api.sync_groups import router as sync_groups_router
 from app.api.videos import router as videos_router
@@ -125,6 +126,7 @@ def create_app() -> FastAPI:
     app.include_router(sync_groups_router, prefix="/api")
     app.include_router(assemblies_router, prefix="/api")
     app.include_router(scene_matches_router, prefix="/api")
+    app.include_router(repeated_segments_router, prefix="/api")
     app.include_router(phash_search_router, prefix="/api")
     app.include_router(audio_sync_router, prefix="/api")
     app.include_router(duplicates_router, prefix="/api")

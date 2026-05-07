@@ -17,6 +17,7 @@ import { MarkerEditPanel } from "@/components/MarkerEditPanel";
 import { MarkerToolbar } from "@/components/MarkerToolbar";
 import { MatchSourceBanner } from "@/components/MatchSourceBanner";
 import { SceneMatchStrip } from "@/components/SceneMatchStrip";
+import { RepeatStrip } from "@/components/RepeatStrip";
 import { ShortcutHelp } from "@/components/ShortcutHelp";
 import { UnifiedSearchPanel } from "@/components/UnifiedSearchPanel";
 import { VisualSearchResults } from "@/components/VisualSearchResults";
@@ -602,6 +603,7 @@ export default function MarkMode() {
           {proxyReady && (
             <>
               <SceneMatchStrip incidentId={incident.id} videoId={video.id} />
+              <RepeatStrip incidentId={incident.id} videoId={video.id} />
               <div className="relative" ref={playerWrapRef}>
                 <Player
                   incidentId={incident.id}
