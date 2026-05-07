@@ -85,7 +85,7 @@ export function IngestPanel({ incidentId }: IngestPanelProps) {
           <input
             ref={fileInputRef}
             type="file"
-            accept="video/*,.mkv,.mts,.m4v"
+            accept="video/*,.mp4,.mov,.m4v,.mkv,.webm,.avi,.mts"
             multiple
             className="hidden"
             onChange={(e) => {
@@ -109,7 +109,21 @@ export function IngestPanel({ incidentId }: IngestPanelProps) {
         )}
         {upload.isError && (
           <div className="mt-2 text-xs text-status-failed">
-            {(upload.error as Error).message}
+            {(() => {
+              const err = upload.error as Error;
+              const msg = err.message;
+              // Try to extract detail from JSON error response (e.g., {"detail":"File type not supported"})
+              try {
+                const jsonStart = msg.indexOf("{");
+                if (jsonStart !== -1) {
+                  const json = JSON.parse(msg.slice(jsonStart));
+                  if (json.detail) return json.detail;
+                }
+              } catch {
+                // Fall back to full message if JSON parsing fails
+              }
+              return msg;
+            })()}
           </div>
         )}
       </div>
