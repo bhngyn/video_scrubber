@@ -48,6 +48,12 @@ class Settings(BaseSettings):
     # `fast` at the same CRF for all-intra; `superfast` is ~3–4×. Bigger output
     # files but proxies live in derived/ and are disposable.
     proxy_x264_preset: str = Field("veryfast", alias="PROXY_X264_PRESET")
+    # Inactivity watchdog for the proxy ffmpeg subprocess. If no stderr line is
+    # received for this many seconds, the encode is killed and the job fails.
+    # Prevents a hung ffmpeg process from occupying a worker slot indefinitely
+    # on very long footage (e.g. 9-hour livestream captures). Set to 0 to
+    # disable (not recommended in production).
+    proxy_stall_timeout_s: float = Field(300.0, alias="PROXY_STALL_TIMEOUT_S")
 
     # ------------------------------------------------------------------ vision
     # Dedicated worker pool for the new ``vision`` ingest job (object detection
