@@ -1,8 +1,9 @@
 # Video Explorer
 
 Self-hosted video investigation tool. See [CLAUDE.md](CLAUDE.md) for the full
-spec, and [docs/user-guide.pdf](docs/user-guide.pdf) for the investigator-facing
-walkthrough.
+spec; an investigator-facing PDF walkthrough renders locally via
+[`make user-guide`](#end-user-pdf-guide) (the rendered PDFs are not committed —
+the HTML sources under `docs/` are).
 
 An investigator creates **incidents**, ingests videos into them (originals are
 hashed before anything else and are never modified), then moves through five
@@ -215,20 +216,18 @@ data/
 
 ## End-user PDF guide
 
-A WeasyPrint-rendered guide for colleagues lives at
-[docs/user-guide.pdf](docs/user-guide.pdf), built from
-[docs/user-guide/](docs/user-guide/) by:
+Three WeasyPrint-rendered guides live under `docs/`. The HTML sources are
+in the repo; the rendered PDFs are gitignored — render them locally with:
 
 ```bash
-make user-guide
+make user-guide                    # docs/user-guide.pdf — investigator walkthrough
+make project-brief                 # docs/project-brief.pdf — non-technical overview
+bash docs/launcher-guide/build.sh  # docs/launcher-guide.pdf — machine setup
+make docs                          # user-guide + project-brief together
 ```
 
-Two adjacent guides ship in the same tree:
-
-- [docs/launcher-guide.pdf](docs/launcher-guide.pdf) — getting the stack
-  running on a new machine (Docker Desktop, `.env`, host workers).
-- [docs/project-brief.pdf](docs/project-brief.pdf) — what the tool is and
-  why, for non-technical readers.
+Each `build.sh` auto-installs WeasyPrint via pipx if it isn't already
+present.
 
 ## Diagnostic API
 

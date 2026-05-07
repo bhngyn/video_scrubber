@@ -8,6 +8,9 @@ input_videos/
 # ML model weights (downloaded on first run)
 *.pt
 
+# Rendered PDF guides (regenerated locally with `make docs`)
+docs/*.pdf
+
 # Handover / archive bundles
 *.tar.gz
 *.tgz
