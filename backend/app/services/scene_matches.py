@@ -9,10 +9,11 @@ Match flow:
        (see ``video_explorer_common.vision.encoder``) so the dot product *is*
        the cosine similarity.
     4. Keep entries at or above ``threshold`` (cosine 0..1, higher = stronger).
-    5. Collapse adjacent same-pair matches (within ``BAND_GAP_S``) into bands.
-       The band-collapse logic is shared with the old phash service: it tracks
-       a ``min`` value per band as "strongest match in the band", so we feed
-       it ``1 - cos`` internally and convert back to ``similarity = 1 - dist``
+    5. Collapse adjacent same-pair matches into bands via the shared
+       :mod:`_band_collapse` helper (same routine drives repeated-segment
+       detection on the pHash side). The collapser tracks a ``min`` value
+       per band as "strongest match in the band", so we feed it
+       ``1 - cos`` internally and convert back to ``similarity = 1 - dist``
        at the wire boundary.
 
 Earlier versions of this service used 64-bit DCT phash + Hamming distance.
@@ -45,6 +46,7 @@ from app.schemas.scene_match import (
     SceneMatchGroup,
     SceneMatchPair,
 )
+from app.services._band_collapse import collapse_bands
 
 
 # Default cosine threshold tuned for "same scene" on DINOv2 ViT-S/14. Above
@@ -54,12 +56,6 @@ from app.schemas.scene_match import (
 # loosen for cross-angle matches or tighten for near-identical frames.
 DEFAULT_COSINE_THRESHOLD = 0.85
 
-# Sample adjacency tolerance (in seconds) for collapsing per-frame matches
-# into bands. The vision sampler emits at the same positions as the phash
-# sampler (motion-driven + every-10s floor), so two samples within
-# ``BAND_GAP_S`` of each other are treated as the same band.
-BAND_GAP_S = 2.0
-
 
 @dataclass
 class _Sample:
@@ -68,108 +64,13 @@ class _Sample:
     seconds: float
 
 
-def _band_contains_point(band: dict, a_secs: float, b_secs: float) -> bool:
-    in_a = (
-        band["a_start_secs"] - BAND_GAP_S <= a_secs <= band["a_end_secs"] + BAND_GAP_S
-    )
-    in_b = (
-        band["b_start_secs"] - BAND_GAP_S <= b_secs <= band["b_end_secs"] + BAND_GAP_S
-    )
-    return in_a and in_b
+def _bands_to_scene_pairs(bands: list[dict]) -> list[SceneMatchPair]:
+    """Convert generic band dicts to wire-shape ``SceneMatchPair``.
 
-
-def _extend_band(
-    band: dict,
-    a_frame: int,
-    a_secs: float,
-    b_frame: int,
-    b_secs: float,
-    dist: float,
-) -> None:
-    if a_secs < band["a_start_secs"]:
-        band["a_start_secs"] = a_secs
-        band["a_start_frame"] = a_frame
-    if a_secs > band["a_end_secs"]:
-        band["a_end_secs"] = a_secs
-        band["a_end_frame"] = a_frame
-    if b_secs < band["b_start_secs"]:
-        band["b_start_secs"] = b_secs
-        band["b_start_frame"] = b_frame
-    if b_secs > band["b_end_secs"]:
-        band["b_end_secs"] = b_secs
-        band["b_end_frame"] = b_frame
-    band["distance"] = min(band["distance"], dist)
-
-
-def _merge_two_bands(target: dict, other: dict) -> None:
-    if other["a_start_secs"] < target["a_start_secs"]:
-        target["a_start_secs"] = other["a_start_secs"]
-        target["a_start_frame"] = other["a_start_frame"]
-    if other["a_end_secs"] > target["a_end_secs"]:
-        target["a_end_secs"] = other["a_end_secs"]
-        target["a_end_frame"] = other["a_end_frame"]
-    if other["b_start_secs"] < target["b_start_secs"]:
-        target["b_start_secs"] = other["b_start_secs"]
-        target["b_start_frame"] = other["b_start_frame"]
-    if other["b_end_secs"] > target["b_end_secs"]:
-        target["b_end_secs"] = other["b_end_secs"]
-        target["b_end_frame"] = other["b_end_frame"]
-    target["distance"] = min(target["distance"], other["distance"])
-
-
-def _collapse_bands(
-    raw: list[tuple[int, int, int, float, int, float, float]],
-) -> list[SceneMatchPair]:
-    """Collapse per-sample matches into bands.
-
-    A *band* is any cluster of pair-matches whose a-times and b-times both lie
-    within ``BAND_GAP_S`` of the cluster's running envelope. This handles the
-    common case of two clips sharing a static moment, which produces a full
-    cross-product of pairs (e.g. clip A seconds 0–2 × clip B seconds 60–62 =
-    nine raw matches that collapse to one band).
-
-    A pair that's within tolerance of *more than one* existing band is a
-    *bridge*: it implies those bands describe the same underlying moment and
-    should fuse. Greedy first-match-wins gets bridges wrong — we explicitly
-    fuse all touched bands and then absorb the new pair into the union.
-
-    Input rows: ``(a_idx, b_idx, a_frame, a_seconds, b_frame, b_seconds, dist)``
-    where ``dist`` is ``1 - cosine`` (so lower = stronger, like the old phash
-    Hamming). Callers pre-sort by ``(a_seconds, b_seconds)`` so band insertion
-    is stable across runs. Output ``SceneMatchPair`` records the wire-side
-    ``similarity = 1 - dist``.
+    The shared collapser tracks ``min(distance)`` per band; for the cosine
+    path that distance is ``1 - cosine``, so we flip back at the wire
+    boundary. Clamp into [0, 1] to defend against float drift around 0/1.
     """
-    if not raw:
-        return []
-    bands: list[dict] = []
-    for _a_idx, _b_idx, a_frame, a_secs, b_frame, b_secs, dist in raw:
-        # All bands the pair could plausibly join.
-        touching_idx = [
-            i for i, band in enumerate(bands)
-            if _band_contains_point(band, a_secs, b_secs)
-        ]
-        if not touching_idx:
-            bands.append({
-                "a_start_frame": a_frame,
-                "a_start_secs": a_secs,
-                "a_end_frame": a_frame,
-                "a_end_secs": a_secs,
-                "b_start_frame": b_frame,
-                "b_start_secs": b_secs,
-                "b_end_frame": b_frame,
-                "b_end_secs": b_secs,
-                "distance": dist,
-            })
-            continue
-        # Fuse all touched bands into the first one, then absorb the pair.
-        primary = bands[touching_idx[0]]
-        for i in touching_idx[1:]:
-            _merge_two_bands(primary, bands[i])
-        # Drop the now-merged secondaries (in reverse so indices stay valid).
-        for i in sorted(touching_idx[1:], reverse=True):
-            del bands[i]
-        _extend_band(primary, a_frame, a_secs, b_frame, b_secs, dist)
-
     return [
         SceneMatchPair(
             a_start_frame=b["a_start_frame"],
@@ -301,20 +202,19 @@ async def compute_incident_scene_matches(
             if not mask.any():
                 continue
             ai_pos, bi_pos = np.nonzero(mask)
-            raw: list[tuple[int, int, int, float, int, float, float]] = []
+            raw: list[tuple[int, float, int, float, float]] = []
             for pa, pb in zip(ai_pos.tolist(), bi_pos.tolist()):
                 sa = samples[idx_a[pa]]
                 sb = samples[idx_b[pb]]
                 # ``1 - cosine`` so the band-collapse min() picks the
                 # strongest match in the band, mirroring the old Hamming path.
                 raw.append((
-                    pa, pb,
                     sa.frame_number, sa.seconds,
                     sb.frame_number, sb.seconds,
                     float(1.0 - sim[pa, pb]),
                 ))
-            raw.sort(key=lambda r: (r[3], r[5]))
-            pairs = _collapse_bands(raw)
+            raw.sort(key=lambda r: (r[1], r[3]))
+            pairs = _bands_to_scene_pairs(collapse_bands(raw))
             if not pairs:
                 continue
             total_pairs += len(pairs)

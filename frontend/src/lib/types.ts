@@ -685,3 +685,40 @@ export interface IncidentDuplicates {
   incident_id: string;
   groups: DuplicateGroup[];
 }
+
+// ---------------------------------------------------------------------------
+// Repeated segments (within & across clips, pHash Hamming)
+// ---------------------------------------------------------------------------
+
+/** One contiguous band of repeated content. ``a_*`` is the earlier
+ *  occurrence, ``b_*`` the later one. For self-repeats both ranges live
+ *  on the same video. ``distance`` is the strongest (lowest) Hamming
+ *  distance over all contributing per-sample pairs in the band:
+ *  0 = byte-identical 64-bit pHash, up to 64. */
+export interface RepeatedSegmentBand {
+  a_start_frame: number;
+  a_start_seconds: number;
+  a_end_frame: number;
+  a_end_seconds: number;
+  b_start_frame: number;
+  b_start_seconds: number;
+  b_end_frame: number;
+  b_end_seconds: number;
+  distance: number;
+}
+
+export interface RepeatedSegmentGroup {
+  video_a_id: string;
+  /** Equal to ``video_a_id`` when ``is_self`` is true. */
+  video_b_id: string;
+  is_self: boolean;
+  bands: RepeatedSegmentBand[];
+}
+
+export interface IncidentRepeatedSegments {
+  incident_id: string;
+  threshold: number;
+  min_segment_seconds: number;
+  total_bands: number;
+  groups: RepeatedSegmentGroup[];
+}
