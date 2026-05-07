@@ -739,7 +739,14 @@ export function Timeline(props: TimelineProps) {
           style={{ height: TOTAL_H }}
           onMouseDown={onMouseDown}
           onWheel={onWheel}
-        >
+          // Timeline scrub + zoom is a graphical interaction surface that
+          // doesn't map to a single ARIA role. ``application`` tells screen
+          // readers to pass keystrokes through to the page (so J/K/L,
+          // ,/., M/I/O still work) and the label gives a non-empty
+          // announcement on focus. Per-zone ARIA semantics on individual
+          // lanes / markers / playhead would be a much bigger project.
+          role="application"
+          aria-label="Video timeline. Scrub the playhead by clicking; zoom with the scroll wheel. Use J/K/L for transport, comma and period to step frames, M/I/O for markers."
           <div
             ref={labelLayerRef}
             className="absolute inset-x-0 top-0 pointer-events-none"
