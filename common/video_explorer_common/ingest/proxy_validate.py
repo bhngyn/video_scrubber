@@ -23,6 +23,14 @@ class ProxyValidationError(RuntimeError):
     """Raised when a freshly-encoded proxy fails post-encode validation."""
 
 
+class SourceValidationError(RuntimeError):
+    """Raised when a source video file fails pre-ingest validation.
+
+    B1 owns the full implementation; this class is the shared contract so
+    backend/app/api/videos.py can import and catch it.
+    """
+
+
 def _ffprobe_args(path: Path) -> list[str]:
     return [
         "ffprobe",
@@ -69,6 +77,28 @@ def ffprobe_video_packet_count(path: Path) -> int:
         raise ProxyValidationError(
             f"ffprobe returned unparseable nb_read_packets={out!r} for {path}"
         ) from exc
+
+
+def probe_source_or_raise(path: Path) -> None:
+    """Validate that ``path`` is a readable video file before ingest.
+
+    Raises ``SourceValidationError`` if ffprobe finds zero video packets or
+    fails outright.  This is the pre-ingest counterpart of
+    ``validate_proxy_or_raise`` — it gates registration so corrupt or
+    non-video files never enter the originals directory.
+
+    B1 owns the full implementation; this stub satisfies the import contract
+    so the backend route can reference ``SourceValidationError`` today.
+    """
+    try:
+        n = ffprobe_video_packet_count(path)
+    except ProxyValidationError as exc:
+        raise SourceValidationError(str(exc)) from exc
+    if n == 0:
+        raise SourceValidationError(
+            f"ffprobe found 0 video packets in {path} — "
+            "not a valid video file or corrupt bitstream"
+        )
 
 
 def validate_proxy_or_raise(path: Path) -> None:
