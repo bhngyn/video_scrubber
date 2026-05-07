@@ -157,7 +157,12 @@ async def run(ctx: JobContext) -> None:
                     task = loop.create_task(ctx.flush_progress())
                     task.add_done_callback(_done)
 
-    rc, _stdout, stderr = await stream_subprocess(args, on_stderr_line=on_stderr_line)
+    stall_timeout = settings.proxy_stall_timeout_s if settings.proxy_stall_timeout_s > 0 else None
+    rc, _stdout, stderr = await stream_subprocess(
+        args,
+        on_stderr_line=on_stderr_line,
+        inactivity_timeout_s=stall_timeout,
+    )
     if rc != 0:
         try:
             target_partial.unlink(missing_ok=True)
