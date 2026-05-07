@@ -15,6 +15,7 @@ a video_explorer_common dependency.
 """
 from __future__ import annotations
 
+import json
 import subprocess
 from pathlib import Path
 
@@ -85,3 +86,63 @@ def validate_proxy_or_raise(path: Path) -> None:
             "likely missing SPS / corrupt bitstream from h264_videotoolbox; "
             "try the in-container libx264 path"
         )
+
+
+class SourceValidationError(RuntimeError):
+    """Raised when a source file fails pre-flight validation before ingest."""
+
+
+def probe_source_or_raise(path: Path) -> None:
+    """Run a cheap ffprobe pre-flight check on a source file before enqueueing ingest jobs.
+
+    This catches corrupt or non-video files at registration time rather than
+    letting them surface as a failed ``probe`` ingest job ~30 s later.
+
+    Raises ``SourceValidationError`` on any failure:
+    - ffprobe not on PATH
+    - ffprobe exits non-zero (unreadable container, truncated file, etc.)
+    - JSON output is missing or unparseable
+    - No stream with ``codec_type == "video"`` is found
+
+    Returns ``None`` on success.
+    """
+    try:
+        result = subprocess.run(
+            [
+                "ffprobe",
+                "-v", "error",
+                "-print_format", "json",
+                "-show_streams",
+                "-show_format",
+                str(path),
+            ],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+    except FileNotFoundError as exc:
+        raise SourceValidationError(f"ffprobe not on PATH: {exc}") from exc
+
+    if result.returncode != 0:
+        tail = (result.stderr or "").strip()[-500:]
+        raise SourceValidationError(
+            f"ffprobe rc={result.returncode} on {path}: {tail}"
+        )
+
+    raw = (result.stdout or "").strip()
+    if not raw:
+        raise SourceValidationError(
+            f"ffprobe returned empty output for {path} — "
+            "unreadable or empty file"
+        )
+
+    try:
+        data = json.loads(raw)
+    except ValueError as exc:
+        raise SourceValidationError(
+            f"ffprobe output for {path} is not valid JSON: {exc}"
+        ) from exc
+
+    streams = data.get("streams", [])
+    if not any(s.get("codec_type") == "video" for s in streams):
+        raise SourceValidationError(f"no video stream in {path}")
