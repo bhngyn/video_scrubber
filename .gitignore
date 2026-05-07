@@ -2,6 +2,11 @@
 data/
 test videos/
 test-videos/
+input_videos/
+.dist-restore/
+
+# ML model weights (downloaded on first run)
+*.pt
 
 # Handover / archive bundles
 *.tar.gz
