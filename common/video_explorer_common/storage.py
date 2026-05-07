@@ -2,8 +2,8 @@
 
 Per CLAUDE.md:
     data/incidents.db
+    data/originals/<incident_id>/<original_filename>
     data/incidents/<incident_id>/
-        originals/<original_filename>
         derived/<video_id>/
             proxy.mp4
             waveform_*.bin
@@ -11,7 +11,10 @@ Per CLAUDE.md:
             thumbs_*.json
             motion.json
 
-Originals never modified, never served via HTTP. Derived assets disposable.
+Originals live as a top-level peer of incidents/ specifically so the worker
+can mount them ``:ro`` (docker-compose.yml). CLAUDE.md hard rule 1: originals
+are never modified. Originals are never served via HTTP. Derived assets are
+disposable.
 """
 from __future__ import annotations
 
@@ -46,7 +49,7 @@ def incident_dir(incident_id: str) -> Path:
 
 
 def originals_dir(incident_id: str) -> Path:
-    return incident_dir(incident_id) / "originals"
+    return get_settings().originals_dir(incident_id)
 
 
 def derived_dir(incident_id: str, video_id: str) -> Path:
@@ -117,10 +120,19 @@ def public_url_for(path: Path) -> str | None:
     settings = get_settings()
     resolved = path.resolve()
 
+    # Defense-in-depth: originals live at data_root/originals/* and are
+    # explicitly never URL-exposed.
+    try:
+        resolved.relative_to(settings.originals_root.resolve())
+        return None
+    except ValueError:
+        pass
+
     try:
         relative = resolved.relative_to(settings.data_root.resolve())
         parts = relative.parts
-        # Defense-in-depth: never publish originals.
+        # Belt-and-braces: even within data_root, never publish anything
+        # under an ``originals`` segment (legacy paths if any).
         if "originals" in parts:
             return None
         encoded = "/".join(quote(p) for p in parts)

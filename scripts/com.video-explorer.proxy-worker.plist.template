@@ -7,7 +7,7 @@
 
     <key>ProgramArguments</key>
     <array>
-        <string>{{REPO_ROOT}}/scripts/proxy_worker_host.py</string>
+        <string>{{SCRIPT_PATH}}</string>
     </array>
 
     <key>WorkingDirectory</key>

@@ -103,12 +103,37 @@ async def _embed_image(img) -> tuple[bytes, str]:
     raise HTTPException(status_code=503, detail=_NO_ENCODER_MESSAGE)
 
 
+# DoS guards on the visual-search image upload. nginx caps body size at 50G
+# (intentionally lax for video uploads), but a *query image* should be tiny.
+# 25 MB covers any sane camera-capture or screenshot, leaves no room for a
+# pixel bomb.
+_MAX_QUERY_IMAGE_BYTES = 25 * 1024 * 1024
+# Hard ceiling on decoded pixel count. PIL's MAX_IMAGE_PIXELS default is 89M;
+# we cap at 40M (e.g. 8000×5000) — well above any real-world investigation
+# query, well below the threshold where decompression eats GBs of RAM.
+_MAX_QUERY_IMAGE_PIXELS = 40 * 1_000_000
+
+
 def _read_uploaded_image(data: bytes):
     from PIL import Image
 
+    if len(data) > _MAX_QUERY_IMAGE_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Image too large: {len(data)} bytes > {_MAX_QUERY_IMAGE_BYTES}",
+        )
     try:
         img = Image.open(io.BytesIO(data))
+        # Reject pixel bombs BEFORE allocating the full raster.
+        w, h = img.size
+        if w * h > _MAX_QUERY_IMAGE_PIXELS:
+            raise HTTPException(
+                status_code=413,
+                detail=f"Image dimensions too large: {w}x{h} > {_MAX_QUERY_IMAGE_PIXELS} pixels",
+            )
         img.load()
+    except HTTPException:
+        raise
     except Exception as exc:  # noqa: BLE001
         raise HTTPException(
             status_code=400, detail=f"Could not decode image: {exc}"
@@ -198,9 +223,7 @@ async def search_from_frame_region(
                 )
             )
 
-    embedding_bytes, encoder_name = await asyncio.to_thread(
-        _embed_pil_image, img
-    )
+    embedding_bytes, encoder_name = await _embed_image(img)
     return await search_embedding_global(
         session,
         query_bytes=embedding_bytes,

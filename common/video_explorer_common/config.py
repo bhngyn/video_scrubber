@@ -33,8 +33,12 @@ class Settings(BaseSettings):
 
     investigator_name: str = Field("Investigator", alias="INVESTIGATOR_NAME")
 
-    enable_diagnostics: bool = Field(True, alias="ENABLE_DIAGNOSTICS")
-    dev_ingest_from_path: bool = Field(True, alias="DEV_INGEST_FROM_PATH")
+    # Locked-down by default so a colleague unpacking the dist tarball is safe
+    # without editing .env. Developers flip both to ``1`` in their local .env.
+    # The `.env.example` documents the trade-off; CLAUDE.md production audit
+    # flagged these defaults.
+    enable_diagnostics: bool = Field(False, alias="ENABLE_DIAGNOSTICS")
+    dev_ingest_from_path: bool = Field(False, alias="DEV_INGEST_FROM_PATH")
 
     worker_max_concurrency: int | None = Field(None, alias="WORKER_MAX_CONCURRENCY")
     # Dedicated worker pool for proxy jobs so they aren't queued behind
@@ -107,6 +111,16 @@ class Settings(BaseSettings):
     @property
     def incidents_dir(self) -> Path:
         return self.data_root / "incidents"
+
+    @property
+    def originals_root(self) -> Path:
+        # Top-level peer of ``incidents/``. Bind-mounted ``:ro`` to the worker
+        # so the worker can never modify originals — CLAUDE.md hard rule 1.
+        # The backend keeps write access for ingest.
+        return self.data_root / "originals"
+
+    def originals_dir(self, incident_id: str) -> Path:
+        return self.originals_root / incident_id
 
     @property
     def proxy_data_root_resolved(self) -> Path:

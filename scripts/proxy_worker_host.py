@@ -24,7 +24,7 @@ Env (all optional):
   DATA_ROOT          Absolute host path of the data dir. Default: <repo>/data.
   PROXY_DATA_ROOT    Absolute host path for proxy.mp4 files (e.g. an external
                      drive). Default: same as DATA_ROOT.
-  BACKEND_URL        Base URL of the Video Explorer backend. Default http://127.0.0.1:666.
+  BACKEND_URL        Base URL of the Video Explorer backend. Default http://127.0.0.1:7777.
   PROXY_VT_QUALITY   videotoolbox quality 1-100, higher = better. Default 60
                      (~comparable to libx264 CRF 23 at 720p).
   POLL_INTERVAL      Seconds between empty-claim polls. Default 1.0.
@@ -66,7 +66,7 @@ _PROXY_DATA_ROOT_ENV = os.environ.get("PROXY_DATA_ROOT")
 PROXY_DATA_ROOT = (
     Path(_PROXY_DATA_ROOT_ENV).resolve() if _PROXY_DATA_ROOT_ENV else DATA_ROOT
 )
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:666").rstrip("/")
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:7777").rstrip("/")
 QUALITY = os.environ.get("PROXY_VT_QUALITY", "60")
 POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "10.0"))
@@ -129,6 +129,31 @@ def _to_host_path(stored: str) -> Path:
 
 class BackendError(RuntimeError):
     """The backend returned a non-2xx response or was unreachable."""
+
+
+# Alembic revision this script was tested against. Compared to /api/version on
+# startup; a mismatch logs a loud warning so a stale launchd worker doesn't
+# silently break after a migration lands. Bump whenever a backend migration
+# changes a column or endpoint shape that this script reads.
+EXPECTED_SCHEMA_REV = "0011_marker_category_fk"
+
+
+def _get(path: str) -> tuple[int, bytes]:
+    url = f"{BACKEND_URL}{path}"
+    req = urllib.request.Request(url, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+            return resp.status, resp.read()
+    except urllib.error.HTTPError as e:
+        try:
+            payload = e.read()
+        except Exception:  # noqa: BLE001
+            payload = b""
+        raise BackendError(f"HTTP {e.code} from {path}: {payload[:300]!r}") from e
+    except urllib.error.URLError as e:
+        raise BackendError(f"unreachable {url}: {e.reason}") from e
+    except (TimeoutError, OSError) as e:
+        raise BackendError(f"network error on {path}: {e}") from e
 
 
 def _post(path: str, body: dict | None = None) -> tuple[int, bytes]:
@@ -414,6 +439,36 @@ def main() -> int:
     print(f"[host-proxy] proxy_data_root={PROXY_DATA_ROOT}", flush=True)
     print(f"[host-proxy] backend_url={BACKEND_URL}", flush=True)
     print(f"[host-proxy] vt_quality={QUALITY}", flush=True)
+    print(f"[host-proxy] expected_schema_rev={EXPECTED_SCHEMA_REV}", flush=True)
+
+    # Schema-drift check. Try once at startup; warn (don't exit) on mismatch
+    # so a slightly-out-of-date worker can still drain the queue. Pure log
+    # for now — fail-fast can be added if we see drift in practice.
+    while not _stop:
+        try:
+            status, body = _get("/api/version")
+            if status == 200:
+                payload = json.loads(body.decode("utf-8"))
+                live = payload.get("schema_rev")
+                expected = payload.get("expected_schema_rev", EXPECTED_SCHEMA_REV)
+                if live and live != EXPECTED_SCHEMA_REV:
+                    print(
+                        f"[host-proxy] SCHEMA-DRIFT: backend live_rev={live} "
+                        f"expected_rev={EXPECTED_SCHEMA_REV} "
+                        f"backend_expected={expected} — "
+                        "the host worker may be out of date; "
+                        "rerun `make install-proxy-launchd` after pulling the latest tree.",
+                        file=sys.stderr,
+                        flush=True,
+                    )
+            break
+        except BackendError as exc:
+            print(
+                f"[host-proxy] backend not ready for version check ({exc}); "
+                "retrying in 2s",
+                flush=True,
+            )
+            time.sleep(2)
     if PROXY_DATA_ROOT != DATA_ROOT and not PROXY_DATA_ROOT.is_dir():
         print(
             f"[host-proxy] WARNING: proxy_data_root={PROXY_DATA_ROOT} is not a "

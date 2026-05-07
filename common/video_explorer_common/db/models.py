@@ -192,7 +192,7 @@ class Video(Base):
         return f"incidents/{self.incident_id}/derived/{self.id}"
 
     def originals_dir_relative(self) -> str:
-        return f"incidents/{self.incident_id}/originals"
+        return f"originals/{self.incident_id}"
 
 
 class ProcessingJob(Base):
@@ -244,7 +244,14 @@ class Marker(Base):
 
     label: Mapped[str] = mapped_column(String(255), default="", nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
-    category: Mapped[str] = mapped_column(String(64), default="amber", nullable=False)
+    category: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey(
+            "marker_categories.slug", ondelete="RESTRICT", onupdate="CASCADE"
+        ),
+        default="amber",
+        nullable=False,
+    )
     color: Mapped[str] = mapped_column(String(16), default="#ffb224", nullable=False)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, nullable=False

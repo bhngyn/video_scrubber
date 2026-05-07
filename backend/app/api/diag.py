@@ -329,10 +329,15 @@ async def diag_job_requeue(
     job = await session.get(ProcessingJob, job_id)
     if job is None:
         raise HTTPException(status_code=404, detail="Job not found")
-    if job.status not in (JobStatus.failed, JobStatus.processing):
+    # Reject only finalized success — restarting a `ready` job would clobber
+    # derived files that downstream jobs depend on. `pending` is allowed so
+    # the UI affordance stays predictable: clicking Restart on a video whose
+    # work is queued behind longer videos resets the row (attempts → 0) so
+    # the worker treats it as fresh.
+    if job.status == JobStatus.ready:
         raise HTTPException(
             status_code=409,
-            detail=f"Cannot requeue job in status {job.status.value}",
+            detail="Cannot requeue a ready job; delete and re-ingest instead.",
         )
     job.status = JobStatus.pending
     job.error = None
@@ -341,10 +346,157 @@ async def diag_job_requeue(
     job.claimed_at = None
     job.started_at = None
     job.finished_at = None
-    job.attempts = (job.attempts or 0) + 1
+    # Reset attempts so a hard-restart is meaningful (otherwise a job already
+    # near MAX_JOB_ATTEMPTS would re-fail on the next cycle).
+    job.attempts = 0
     await session.commit()
     await session.refresh(job)
     return {"ok": True, "job": _job_to_dict(job)}
+
+
+# The worker enqueues jobs in stages: hash + probe at registration; the
+# post-probe fan-out (proxy + waveforms + thumbs + motion) once probe is
+# ready; phash once thumbs_1s is ready; vision once proxy is ready. Restart
+# mirrors that staging so we don't enqueue a vision job that fires the
+# moment a host vision worker polls and fails because the proxy hasn't
+# finished encoding yet.
+_BASE_JOB_KINDS: tuple[JobKind, ...] = (JobKind.hash, JobKind.probe)
+_POST_PROBE_JOB_KINDS: tuple[JobKind, ...] = (
+    JobKind.proxy,
+    JobKind.waveform_1s,
+    JobKind.thumbs_1s,
+    JobKind.waveform_100ms,
+    JobKind.waveform_10ms,
+    JobKind.thumbs_5f,
+    JobKind.motion,
+)
+_POST_THUMBS_JOB_KINDS: tuple[JobKind, ...] = (JobKind.phash,)
+_POST_PROXY_JOB_KINDS: tuple[JobKind, ...] = (JobKind.vision,)
+
+
+@router.post("/videos/{video_id}/restart-ingest")
+async def diag_video_restart_ingest(
+    video_id: str,
+    _: Settings = Depends(_ensure_enabled),
+    session: AsyncSession = Depends(async_session),
+) -> dict[str, Any]:
+    """Force-restart the ingest pipeline for a video.
+
+    Two failure modes this recovers from:
+      1. Stuck jobs (failed / processing too long / stale claim): reset to
+         pending so the worker re-claims them.
+      2. Missing job rows (DB corruption mid-ingest can leave a video with
+         only `hash`+`probe`, never enqueueing the post-probe fan-out): create
+         the missing rows so the worker has something to do.
+
+    `ready` rows are left alone — restarting them would invalidate derived
+    files that downstream jobs depend on. To genuinely re-ingest a ready
+    video, delete it and re-register.
+    """
+    video = await session.get(Video, video_id)
+    if video is None:
+        raise HTTPException(status_code=404, detail="Video not found")
+
+    existing = (
+        await session.execute(
+            select(ProcessingJob).where(ProcessingJob.video_id == video_id)
+        )
+    ).scalars().all()
+    by_kind = {j.kind: j for j in existing}
+
+    # A "ready" probe row is normally untouchable, but DB corruption mid-ingest
+    # can leave it ready while the Video row never received fps/duration —
+    # downstream jobs then all fail with "probe metadata missing fps/duration".
+    # Detect that and force a probe re-run so the metadata gets backfilled.
+    metadata_incomplete = video.fps is None or video.duration_seconds is None
+    force_rerun: set[JobKind] = set()
+    if metadata_incomplete and JobKind.probe in by_kind:
+        force_rerun.add(JobKind.probe)
+
+    # Don't requeue downstream jobs whose dependency isn't ready — they'd just
+    # fail again before the worker re-runs the upstream. Vision is the worst
+    # offender: a host vision worker grabs it within seconds and reports
+    # "proxy missing" before the proxy job has even been claimed.
+    probe_ready = (
+        JobKind.probe in by_kind
+        and by_kind[JobKind.probe].status == JobStatus.ready
+        and not metadata_incomplete
+    )
+    proxy_ready = (
+        JobKind.proxy in by_kind
+        and by_kind[JobKind.proxy].status == JobStatus.ready
+    )
+    thumbs1s_ready = (
+        JobKind.thumbs_1s in by_kind
+        and by_kind[JobKind.thumbs_1s].status == JobStatus.ready
+    )
+
+    def _dependency_satisfied(kind: JobKind) -> bool:
+        if kind in _BASE_JOB_KINDS:
+            return True
+        if kind in _POST_PROBE_JOB_KINDS:
+            return probe_ready
+        if kind in _POST_THUMBS_JOB_KINDS:
+            return thumbs1s_ready
+        if kind in _POST_PROXY_JOB_KINDS:
+            return proxy_ready
+        return True
+
+    requeued = 0
+    deferred: list[str] = []
+    dropped: list[str] = []
+    for j in existing:
+        if j.status == JobStatus.ready and j.kind not in force_rerun:
+            continue
+        if not _dependency_satisfied(j.kind):
+            # Dependency isn't ready yet (typically vision before proxy).
+            # If the row is `failed`, drop it — the worker's post-* enqueue
+            # uses INSERT WHERE NOT EXISTS, so a stale failed row would
+            # block the row recreation forever. Otherwise leave it as
+            # pending/processing and let nature take its course.
+            if j.status == JobStatus.failed:
+                await session.delete(j)
+                dropped.append(j.kind.value)
+            else:
+                deferred.append(j.kind.value)
+            continue
+        j.status = JobStatus.pending
+        j.error = None
+        j.progress = 0
+        j.worker_id = None
+        j.claimed_at = None
+        j.started_at = None
+        j.finished_at = None
+        j.attempts = 0
+        requeued += 1
+
+    # Create missing rows ONLY for kinds whose upstream is satisfied. The
+    # worker's _enqueue_post_probe / _enqueue_post_proxy backfills handle
+    # the rest as those upstreams complete.
+    candidate_kinds: list[JobKind] = list(_BASE_JOB_KINDS)
+    if probe_ready:
+        candidate_kinds.extend(_POST_PROBE_JOB_KINDS)
+    if thumbs1s_ready:
+        candidate_kinds.extend(_POST_THUMBS_JOB_KINDS)
+    if proxy_ready:
+        candidate_kinds.extend(_POST_PROXY_JOB_KINDS)
+
+    created: list[str] = []
+    for kind in candidate_kinds:
+        if kind in by_kind:
+            continue
+        session.add(ProcessingJob(video_id=video_id, kind=kind))
+        created.append(kind.value)
+
+    await session.commit()
+    return {
+        "ok": True,
+        "video_id": video_id,
+        "requeued": requeued,
+        "created": created,
+        "deferred": deferred,
+        "dropped": dropped,
+    }
 
 
 @router.get("/videos/{video_id}/files")

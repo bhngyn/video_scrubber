@@ -3,7 +3,7 @@ services:
     image: nginx:1.27-alpine
     container_name: video-explorer-nginx
     ports:
-      - "127.0.0.1:666:80"
+      - "127.0.0.1:7777:80"
     volumes:
       - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
       - ./data:/data:ro
@@ -16,6 +16,13 @@ services:
       - backend
       - frontend
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 15s
+      retries: 3
+    mem_limit: 256m
 
   backend:
     build:
@@ -32,8 +39,10 @@ services:
       # always sees the mount at /proxy-data regardless.
       - PROXY_DATA_ROOT=/proxy-data
       - INVESTIGATOR_NAME=${INVESTIGATOR_NAME:-Investigator}
-      - ENABLE_DIAGNOSTICS=${ENABLE_DIAGNOSTICS:-1}
-      - DEV_INGEST_FROM_PATH=${DEV_INGEST_FROM_PATH:-1}
+      # Locked-down defaults — a fresh tarball install is safe without .env
+      # edits. Developers set both to ``1`` in their local .env.
+      - ENABLE_DIAGNOSTICS=${ENABLE_DIAGNOSTICS:-0}
+      - DEV_INGEST_FROM_PATH=${DEV_INGEST_FROM_PATH:-0}
       - LOG_LEVEL=${LOG_LEVEL:-INFO}
       - CONTAINER_ROLE=backend
       # Backend → host vision worker URL for live crop / image search
@@ -49,7 +58,7 @@ services:
     volumes:
       - ./data:/data
       - "${PROXY_DATA_ROOT:-./data}:/proxy-data"
-      - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
+      - "${TEST_VIDEOS_DIR:-./input_videos}:/test-videos:ro"
       - ./backend:/app/backend
       - ./common:/app/common
       # Bind-mount the host's .env so the backend can rewrite a single key
@@ -60,6 +69,14 @@ services:
     working_dir: /app/backend
     command: ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"]
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 30s
+      retries: 3
+    mem_limit: 2g
+    cpus: 2.0
 
   worker:
     build:
@@ -90,16 +107,36 @@ services:
       - CONTAINER_ROLE=worker
     volumes:
       - ./data:/data
+      # Nested overlay: originals live at data/originals/* and are remounted
+      # read-only on top of the writable /data mount above. CLAUDE.md hard
+      # rule 1 — the worker must never modify originals. Backend keeps
+      # write access via its own service block (no nested :ro mount there).
+      - ./data/originals:/data/originals:ro
       - "${PROXY_DATA_ROOT:-./data}:/proxy-data"
-      - "${TEST_VIDEOS_DIR:-./test videos}:/test-videos:ro"
+      - "${TEST_VIDEOS_DIR:-./input_videos}:/test-videos:ro"
       - ./worker:/app/worker
       - ./common:/app/common
     working_dir: /app/worker
     command: ["python", "-m", "app.main"]
     depends_on:
+      # Wait for backend to be HEALTHY (alembic finished, uvicorn up)
+      # before the worker reads the DB. Hitting a half-migrated SQLite via
+      # Docker Desktop's VirtioFS reliably corrupts WAL state.
       backend:
-        condition: service_started
+        condition: service_healthy
     restart: unless-stopped
+    healthcheck:
+      # Worker has no HTTP surface; check it's processing the heartbeat
+      # log file. The lifespan loop logs "worker_heartbeat" every 30s.
+      test: ["CMD-SHELL", "test -f /data/logs/worker.log && find /data/logs/worker.log -mmin -2 | grep -q ."]
+      interval: 60s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    # ffmpeg can balloon memory on long videos; cap so a runaway job can't
+    # take down the host. 8 GB is generous for 720p H.264 encodes.
+    mem_limit: 8g
+    cpus: 4.0
 
   frontend:
     build:

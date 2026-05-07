@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from video_explorer_common.db.models import Marker, MarkerKind, Video
+from video_explorer_common.db.models import Marker, MarkerCategory, MarkerKind, Video
 from video_explorer_common.db.session import async_session
 from video_explorer_common.log import get_logger
 
@@ -12,6 +12,22 @@ from app.schemas.marker import MarkerCreate, MarkerRead, MarkerUpdate
 
 router = APIRouter(tags=["markers"])
 log = get_logger("backend.markers")
+
+
+async def _assert_category_exists(session: AsyncSession, slug: str) -> None:
+    """Raise 422 if ``slug`` is not a known MarkerCategory.slug.
+
+    The DB now enforces this via FK (migration 0011) but validating here
+    gives investigators a clear actionable error instead of an opaque IntegrityError.
+    """
+    res = await session.execute(
+        select(MarkerCategory.slug).where(MarkerCategory.slug == slug)
+    )
+    if res.scalar_one_or_none() is None:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown marker category: {slug!r}",
+        )
 
 
 @router.get("/videos/{video_id}/markers", response_model=list[MarkerRead])
@@ -43,6 +59,7 @@ async def create_marker(
             raise HTTPException(status_code=400, detail="segment requires end_frame and end_seconds")
         if payload.end_frame < payload.start_frame:
             raise HTTPException(status_code=400, detail="end_frame < start_frame")
+    await _assert_category_exists(session, payload.category)
 
     marker = Marker(
         video_id=video_id,
@@ -75,6 +92,8 @@ async def update_marker(
         raise HTTPException(status_code=404, detail="Marker not found")
 
     data = payload.model_dump(exclude_unset=True)
+    if "category" in data and data["category"] is not None:
+        await _assert_category_exists(session, data["category"])
     for field in (
         "start_frame",
         "start_seconds",

@@ -11,6 +11,18 @@ TEMPLATE="$REPO_ROOT/scripts/$PLIST_NAME.template"
 DEST_DIR="$HOME/Library/LaunchAgents"
 DEST="$DEST_DIR/$PLIST_NAME"
 
+# Where the launchd-spawned interpreter actually reads the script from.
+# macOS TCC denies launchd-spawned binaries access to ~/Documents/, ~/Desktop/,
+# ~/Downloads/, ~/Movies/, ~/Music/, ~/Pictures/, and the iCloud Drive — so
+# pointing the plist at a script inside the repo (when the repo lives in
+# ~/Documents/) gives "Operation not permitted" on every launch and the
+# worker never starts. We sidestep that by copying the stdlib-only script
+# into ~/.video-explorer/scripts/ (a hidden dotdir, not TCC-protected) and
+# pointing the plist there. Re-runs of this installer overwrite the copy so
+# the worker stays in lockstep with the source.
+SCRIPT_INSTALL_DIR="$HOME/.video-explorer/scripts"
+SCRIPT_PATH="$SCRIPT_INSTALL_DIR/proxy_worker_host.py"
+
 if [[ ! -f "$TEMPLATE" ]]; then
   echo "Template not found: $TEMPLATE" >&2
   exit 1
@@ -23,6 +35,11 @@ fi
 
 mkdir -p "$DEST_DIR"
 mkdir -p "$DATA_ROOT/logs"
+mkdir -p "$SCRIPT_INSTALL_DIR"
+
+# Refresh the script copy at the TCC-safe location (see comment above).
+cp "$REPO_ROOT/scripts/proxy_worker_host.py" "$SCRIPT_PATH"
+chmod +x "$SCRIPT_PATH"
 
 # Unload the previous version (if any) before overwriting the plist. Also
 # clean up the legacy `com.sasha.proxy-worker` label so the rename doesn't
@@ -39,11 +56,10 @@ if launchctl list | grep -q "com.video-explorer.proxy-worker"; then
 fi
 
 # | as sed delimiter since paths contain /.
-sed -e "s|{{REPO_ROOT}}|$REPO_ROOT|g" \
+sed -e "s|{{SCRIPT_PATH}}|$SCRIPT_PATH|g" \
+    -e "s|{{REPO_ROOT}}|$REPO_ROOT|g" \
     -e "s|{{DATA_ROOT}}|$DATA_ROOT|g" \
     "$TEMPLATE" > "$DEST"
-
-chmod +x "$REPO_ROOT/scripts/proxy_worker_host.py"
 
 launchctl load "$DEST"
 

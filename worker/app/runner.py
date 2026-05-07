@@ -89,6 +89,7 @@ _CLAIM_PROXY_SQL = text(
     f"""
     UPDATE processing_jobs
        SET status = 'processing',
+           attempts = attempts + 1,
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
@@ -96,7 +97,9 @@ _CLAIM_PROXY_SQL = text(
         SELECT pj.id
           FROM processing_jobs pj
           JOIN videos v ON v.id = pj.video_id
-         WHERE pj.status = 'pending' AND pj.kind = 'proxy'
+         WHERE pj.status = 'pending'
+           AND pj.kind = 'proxy'
+           AND pj.attempts < :max_attempts
          ORDER BY v.created_at ASC,
                   {_CLAIM_KIND_PRIORITY_SQL} ASC,
                   pj.id ASC
@@ -110,6 +113,7 @@ _CLAIM_ANALYSIS_SQL = text(
     f"""
     UPDATE processing_jobs
        SET status = 'processing',
+           attempts = attempts + 1,
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
@@ -119,6 +123,7 @@ _CLAIM_ANALYSIS_SQL = text(
           JOIN videos v ON v.id = pj.video_id
          WHERE pj.status = 'pending'
            AND pj.kind NOT IN ('proxy', 'vision')
+           AND pj.attempts < :max_attempts
          ORDER BY v.created_at ASC,
                   {_CLAIM_KIND_PRIORITY_SQL} ASC,
                   pj.id ASC
@@ -133,6 +138,7 @@ _CLAIM_VISION_SQL = text(
     f"""
     UPDATE processing_jobs
        SET status = 'processing',
+           attempts = attempts + 1,
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
@@ -140,7 +146,9 @@ _CLAIM_VISION_SQL = text(
         SELECT pj.id
           FROM processing_jobs pj
           JOIN videos v ON v.id = pj.video_id
-         WHERE pj.status = 'pending' AND pj.kind = 'vision'
+         WHERE pj.status = 'pending'
+           AND pj.kind = 'vision'
+           AND pj.attempts < :max_attempts
          ORDER BY v.created_at ASC,
                   {_CLAIM_KIND_PRIORITY_SQL} ASC,
                   pj.id ASC
@@ -151,9 +159,22 @@ _CLAIM_VISION_SQL = text(
 )
 
 
+# A poison job (e.g. a corrupt source video) used to retry forever because
+# the claim SQL had no ceiling on ``attempts``. Five tries is enough to
+# absorb transient flakes (worker restart mid-encode, ffmpeg pipe glitches)
+# while still letting a genuinely bad input settle into ``failed`` so the
+# investigator sees the error in the UI.
+MAX_JOB_ATTEMPTS = 5
+
+
 async def _claim_one(session: AsyncSession, claim_sql) -> int | None:
     res = await session.execute(
-        claim_sql, {"worker_id": _worker_id(), "now": _utcnow()}
+        claim_sql,
+        {
+            "worker_id": _worker_id(),
+            "now": _utcnow(),
+            "max_attempts": MAX_JOB_ATTEMPTS,
+        },
     )
     row = res.first()
     await session.commit()
@@ -444,7 +465,29 @@ async def reconcile_stale_claims() -> int:
     """
     sf = session_factory()
     async with sf() as session:
-        res = await session.execute(
+        # Two-step: jobs already at MAX_JOB_ATTEMPTS go straight to ``failed``
+        # (they'd just be skipped by the claim SQL otherwise and accumulate as
+        # phantom pending rows). The rest are reset to pending for retry.
+        res_failed = await session.execute(
+            text(
+                """
+                UPDATE processing_jobs
+                   SET status = 'failed',
+                       error = COALESCE(error, '') || char(10) || 'reconciler: exhausted attempts',
+                       finished_at = :now
+                 WHERE status = 'processing'
+                   AND attempts >= :max_attempts
+                   AND (worker_id IS NULL OR worker_id NOT LIKE 'host/%')
+                   AND (worker_id IS NULL OR worker_id != :our_worker_id)
+                """
+            ),
+            {
+                "our_worker_id": _worker_id(),
+                "max_attempts": MAX_JOB_ATTEMPTS,
+                "now": _utcnow(),
+            },
+        )
+        res_pending = await session.execute(
             text(
                 """
                 UPDATE processing_jobs
@@ -456,14 +499,18 @@ async def reconcile_stale_claims() -> int:
                        finished_at = NULL,
                        progress = 0
                  WHERE status = 'processing'
+                   AND attempts < :max_attempts
                    AND (worker_id IS NULL OR worker_id NOT LIKE 'host/%')
                    AND (worker_id IS NULL OR worker_id != :our_worker_id)
                 """
             ),
-            {"our_worker_id": _worker_id()},
+            {
+                "our_worker_id": _worker_id(),
+                "max_attempts": MAX_JOB_ATTEMPTS,
+            },
         )
         await session.commit()
-        return res.rowcount or 0
+        return (res_pending.rowcount or 0) + (res_failed.rowcount or 0)
 
 
 async def backfill_vision_jobs() -> int:

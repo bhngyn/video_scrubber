@@ -1,22 +1,27 @@
-fastapi>=0.110
-uvicorn[standard]>=0.27
-sse-starlette>=2.1
-sqlalchemy[asyncio]>=2.0
-aiosqlite>=0.19
-alembic>=1.13
-pydantic>=2.5
-pydantic-settings>=2.1
-python-multipart>=0.0.9
-aiofiles>=23.2
-structlog>=24.1
-orjson>=3.9
-psutil>=5.9
-numpy>=1.26
+# Pinned to specific versions so colleagues unpacking the dist tarball six
+# months from now get a deterministic build. Refresh by running:
+#   docker compose exec backend pip freeze > backend/requirements.txt
+# (then re-add the comments). Audit (production-readiness, May 2026) bumped
+# this from `>=` minimums to exact pins.
+fastapi==0.136.1
+uvicorn[standard]==0.46.0
+sse-starlette==3.4.1
+sqlalchemy[asyncio]==2.0.49
+aiosqlite==0.22.1
+alembic==1.18.4
+pydantic==2.13.3
+pydantic-settings==2.14.0
+python-multipart==0.0.27
+aiofiles==25.1.0
+structlog==25.5.0
+orjson==3.11.8
+psutil==7.2.2
+numpy==2.4.4
 # Pillow is required for visual-search endpoints: read uploaded images,
 # crop the proxy frame to the requested bbox, JPEG-encode the crop for
 # the host vision worker. Tiny (~5MB) and unrelated to torch — torch
 # stays out of the backend image; the host worker carries it.
-pillow>=10.0
-pytest>=8.0
-pytest-asyncio>=0.23
-httpx>=0.27
+pillow==12.2.0
+pytest==9.0.3
+pytest-asyncio==1.3.0
+httpx==0.28.1

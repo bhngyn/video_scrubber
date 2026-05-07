@@ -444,7 +444,7 @@ make user-guide                        # render docs/user-guide.pdf via WeasyPri
 
 `.env` is required (copy from `.env.example`). Two paths to set:
 
-- `TEST_VIDEOS_DIR` — host directory holding the investigator's source videos; bind-mounted to `/test-videos` in the worker.
+- `TEST_VIDEOS_DIR` — host directory holding the investigator's source videos (default `./input_videos`); bind-mounted to `/test-videos` in the worker. The container path `/test-videos` and env-var name `TEST_VIDEOS_DIR` are kept for stability; the host directory was renamed from the legacy `test videos` to `input_videos` so the colleague-facing folder doesn't carry a developer-era "test" connotation.
 - `HOST_DATA_ROOT` — absolute host path of `./data`; required for Premiere XML to find originals from the host (see [Premiere XML export](#premiere-xml-export)).
 
 ### Standalone-vite mode
@@ -455,7 +455,7 @@ For fast UI iteration without rebuilding the docker frontend container, run vite
 cd frontend && VITE_STANDALONE=1 npx vite     # serves on :5174 by default
 ```
 
-`vite.config.ts` proxies `/api`, `/data`, *and* `/proxy-data` to the docker stack on `:666` when `VITE_STANDALONE=1`. The `/proxy-data` proxy is mandatory — without it, video URLs fall through to the SPA HTML fallback and the browser tries to demux HTML as MP4 (`DEMUXER_ERROR_COULD_NOT_OPEN`).
+`vite.config.ts` proxies `/api`, `/data`, *and* `/proxy-data` to the docker stack on `:80` when `VITE_STANDALONE=1`. The `/proxy-data` proxy is mandatory — without it, video URLs fall through to the SPA HTML fallback and the browser tries to demux HTML as MP4 (`DEMUXER_ERROR_COULD_NOT_OPEN`).
 
 ## End-user docs
 

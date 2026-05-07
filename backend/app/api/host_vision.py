@@ -1,7 +1,7 @@
 """Internal API for the host-side vision worker.
 
 Same trust model + design rationale as ``host_proxy.py``: nginx binds
-``127.0.0.1:666`` so only local processes can reach this. SQLite WAL
+``127.0.0.1:7777`` so only local processes can reach this. SQLite WAL
 locks don't propagate cleanly across the macOS+virtiofs boundary, so
 the host worker never opens the DB directly — it claims work, ships
 results, and updates progress all via this API. The backend stays the
@@ -55,10 +55,14 @@ log = get_logger("backend.host_vision")
 # Atomic claim — mirrors worker/app/runner.py::_CLAIM_VISION_SQL exactly.
 # The two queries MUST stay in lockstep so the host worker and the
 # in-container vision pool (when enabled) maintain identical claim order.
+# Mirror of worker/app/runner.py::MAX_JOB_ATTEMPTS — keep in lockstep.
+MAX_JOB_ATTEMPTS = 5
+
 _CLAIM_VISION_SQL = text(
     """
     UPDATE processing_jobs
        SET status = 'processing',
+           attempts = attempts + 1,
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
@@ -66,7 +70,9 @@ _CLAIM_VISION_SQL = text(
         SELECT pj.id
           FROM processing_jobs pj
           JOIN videos v ON v.id = pj.video_id
-         WHERE pj.status = 'pending' AND pj.kind = 'vision'
+         WHERE pj.status = 'pending'
+           AND pj.kind = 'vision'
+           AND pj.attempts < :max_attempts
          ORDER BY v.created_at ASC, pj.id ASC
          LIMIT 1
      )
@@ -120,7 +126,12 @@ async def claim(
     session: AsyncSession = Depends(async_session),
 ) -> VisionClaimResponse | Response:
     res = await session.execute(
-        _CLAIM_VISION_SQL, {"worker_id": body.worker_id, "now": _utcnow()}
+        _CLAIM_VISION_SQL,
+        {
+            "worker_id": body.worker_id,
+            "now": _utcnow(),
+            "max_attempts": MAX_JOB_ATTEMPTS,
+        },
     )
     row = res.first()
     if row is None:

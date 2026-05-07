@@ -24,7 +24,7 @@ Setup:
 Env (all optional):
   DATA_ROOT           Absolute host path of the data dir. Default: <repo>/data.
   PROXY_DATA_ROOT     Absolute host path for proxy.mp4 files. Default: same as DATA_ROOT.
-  BACKEND_URL         Base URL of the Video Explorer backend. Default http://127.0.0.1:666.
+  BACKEND_URL         Base URL of the Video Explorer backend. Default http://127.0.0.1:7777.
   VISION_DEVICE       torch device. Default ``mps``; ``cpu`` and ``cuda`` accepted.
   VISION_ENCODER      DINOv2 variant. Default ``dinov2_vits14``.
   VISION_DETECTOR     YOLOv8 variant. Default ``yolov8n``.
@@ -66,7 +66,7 @@ _PROXY_DATA_ROOT_ENV = os.environ.get("PROXY_DATA_ROOT")
 PROXY_DATA_ROOT = (
     Path(_PROXY_DATA_ROOT_ENV).resolve() if _PROXY_DATA_ROOT_ENV else DATA_ROOT
 )
-BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:666").rstrip("/")
+BACKEND_URL = os.environ.get("BACKEND_URL", "http://127.0.0.1:7777").rstrip("/")
 POLL_INTERVAL = float(os.environ.get("POLL_INTERVAL", "1.0"))
 HEARTBEAT_INTERVAL = float(os.environ.get("HEARTBEAT_INTERVAL", "30.0"))
 HTTP_TIMEOUT = float(os.environ.get("HTTP_TIMEOUT", "30.0"))
@@ -105,6 +105,13 @@ def _log(msg: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+# Alembic revision this script was tested against. See proxy_worker_host.py
+# for rationale; bump in lockstep with backend migrations that touch columns
+# this script reads (videos.*, processing_jobs.*, video_detections.*,
+# video_frame_embeddings.*).
+EXPECTED_SCHEMA_REV = "0011_marker_category_fk"
+
+
 def _post(path: str, payload: dict[str, Any] | None) -> Any:
     """POST JSON to ``BACKEND_URL + path``. Returns parsed JSON or None
     for 204. Raises on transport / non-2xx."""
@@ -123,6 +130,38 @@ def _post(path: str, payload: dict[str, Any] | None) -> Any:
             raise RuntimeError(f"POST {path} -> {resp.status}")
         data = resp.read().decode("utf-8")
         return json.loads(data) if data else None
+
+
+def _get(path: str) -> Any:
+    """GET ``BACKEND_URL + path`` and return parsed JSON. Raises on
+    transport / non-2xx."""
+    url = f"{BACKEND_URL}{path}"
+    req = urllib.request.Request(url, method="GET")
+    with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as resp:
+        if resp.status >= 400:
+            raise RuntimeError(f"GET {path} -> {resp.status}")
+        data = resp.read().decode("utf-8")
+        return json.loads(data) if data else None
+
+
+def _check_schema_rev() -> None:
+    """One-shot startup check: warn loudly if backend's live alembic rev
+    diverges from what this script was tested against. Doesn't fail-fast —
+    a slightly-stale worker can still drain the queue, so we prefer log
+    over crash to keep the system running while the operator updates."""
+    try:
+        payload = _get("/api/version")
+    except Exception as exc:  # noqa: BLE001
+        _log(f"version check skipped: {exc}")
+        return
+    live = (payload or {}).get("schema_rev")
+    expected = (payload or {}).get("expected_schema_rev", EXPECTED_SCHEMA_REV)
+    if live and live != EXPECTED_SCHEMA_REV:
+        _log(
+            f"SCHEMA-DRIFT: backend live_rev={live} "
+            f"expected_rev={EXPECTED_SCHEMA_REV} backend_expected={expected} — "
+            "rerun `make install-vision-worker` after pulling the latest tree.",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -443,6 +482,8 @@ async def _claim_loop() -> None:
 
 async def _main() -> int:
     _log(f"starting; worker_id={WORKER_ID} backend={BACKEND_URL}")
+    _log(f"expected_schema_rev={EXPECTED_SCHEMA_REV}")
+    _check_schema_rev()
     # Reconcile any stale claim from a previous run before we start polling.
     try:
         res = _post(

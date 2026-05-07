@@ -1,7 +1,8 @@
 # Video Explorer — convenience targets
 
 .PHONY: up down build logs ps shell-backend shell-worker migrate test diag clean \
-        proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide \
+        backup proxy-worker install-proxy-launchd uninstall-proxy-launchd user-guide \
+        project-brief docs \
         vision-worker install-vision-worker uninstall-vision-worker
 
 up:
@@ -52,21 +53,21 @@ test-frontend:
 
 # Diagnostic helpers
 diag-health:
-	@curl -s http://localhost:666/api/_diag/health/full | jq .
+	@curl -s http://localhost/api/_diag/health/full | jq .
 
 diag-config:
-	@curl -s http://localhost:666/api/_diag/config | jq .
+	@curl -s http://localhost/api/_diag/config | jq .
 
 diag-jobs:
-	@curl -s "http://localhost:666/api/_diag/jobs?limit=20" | jq .
+	@curl -s "http://localhost/api/_diag/jobs?limit=20" | jq .
 
 diag-storage:
-	@curl -s http://localhost:666/api/_diag/storage | jq .
+	@curl -s http://localhost/api/_diag/storage | jq .
 
 # Nuke every proxy.mp4 across every incident. The Settings page has a button
 # for this; this target is the equivalent for headless / CI use.
 nuke-proxies:
-	@curl -s -X DELETE "http://localhost:666/api/_diag/proxies" | jq .
+	@curl -s -X DELETE "http://localhost/api/_diag/proxies" | jq .
 
 # Host-side proxy worker (Apple Silicon hwaccel via h264_videotoolbox).
 # See CLAUDE.md → "Hardware acceleration on macOS". Pair with
@@ -105,6 +106,27 @@ uninstall-vision-worker:
 user-guide:
 	@bash docs/user-guide/build.sh
 
+# Render the stakeholder-facing project brief PDF (docs/project-brief.pdf).
+# Companion to the investigator user-guide; both share the WeasyPrint pipeline.
+project-brief:
+	@bash docs/project-brief/build.sh
+
+# Build both PDFs.
+docs: user-guide project-brief
+
+# WAL-safe SQLite backup. Uses `sqlite3 .backup`, the only API guaranteed to
+# produce a consistent snapshot while the DB is live. Plain file copies of
+# data/incidents.db are corrupt because WAL pages live in -wal/-shm sidecars.
+# Output: data/backups/incidents-<UTC>.db (kept; pruning is manual).
+backup:
+	@docker compose exec -T backend sh -c '\
+		mkdir -p /data/backups && \
+		ts=$$(date -u +%Y%m%dT%H%M%SZ) && \
+		out="/data/backups/incidents-$$ts.db" && \
+		sqlite3 /data/incidents.db ".backup $$out" && \
+		echo "Backup written to $$out ($$(du -h $$out | cut -f1))" \
+	'
+
 # Reset local data — destructive!
 clean:
 	@echo "This will delete data/incidents.db and all derived assets but keep originals."
@@ -113,7 +135,7 @@ clean:
 		docker compose down; \
 		rm -rf data/incidents.db data/incidents.db-wal data/incidents.db-shm data/logs; \
 		find data/incidents -type d -name derived -exec rm -rf {} + 2>/dev/null || true; \
-		echo "Cleaned. Originals preserved."; \
+		echo "Cleaned. Originals preserved at data/originals/."; \
 	else \
 		echo "Aborted."; \
 	fi

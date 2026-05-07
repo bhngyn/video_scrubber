@@ -21,6 +21,19 @@ VENV_HOME="$HOME/.video-explorer"
 VENV_DIR="$VENV_HOME/vision-venv"
 VENV_PYTHON="$VENV_DIR/bin/python"
 
+# Where the launchd-spawned interpreter actually reads the script from.
+# macOS TCC denies launchd-spawned binaries access to ~/Documents/, ~/Desktop/,
+# ~/Downloads/, etc. — so pointing the plist at a script inside the repo
+# (when the repo lives in ~/Documents/) gives "Operation not permitted" on
+# every launch and the worker never starts. The venv interpreter survives
+# only because the user happened to grant access at install time; a fresh
+# colleague machine wouldn't get that prompt for a launchd spawn. We sidestep
+# the trap by copying the script into ~/.video-explorer/scripts/ (a hidden
+# dotdir, not TCC-protected) and pointing the plist there. Re-runs of this
+# installer overwrite the copy so the worker stays in lockstep with the source.
+SCRIPT_INSTALL_DIR="$VENV_HOME/scripts"
+SCRIPT_PATH="$SCRIPT_INSTALL_DIR/vision_worker_host.py"
+
 if [[ ! -f "$TEMPLATE" ]]; then
   echo "Template not found: $TEMPLATE" >&2
   exit 1
@@ -45,7 +58,11 @@ if [[ -z "$HOST_PYTHON" ]]; then
   exit 1
 fi
 
-mkdir -p "$VENV_HOME" "$DEST_DIR" "$DATA_ROOT/logs"
+mkdir -p "$VENV_HOME" "$DEST_DIR" "$DATA_ROOT/logs" "$SCRIPT_INSTALL_DIR"
+
+# Refresh the script copy at the TCC-safe location (see comment above).
+cp "$REPO_ROOT/scripts/vision_worker_host.py" "$SCRIPT_PATH"
+chmod +x "$SCRIPT_PATH"
 
 if [[ ! -x "$VENV_PYTHON" ]]; then
   echo "[install-vision] creating venv at $VENV_DIR using $($HOST_PYTHON --version)..."
@@ -85,13 +102,13 @@ if launchctl list | grep -q "com.video-explorer.vision-worker"; then
 fi
 
 # | as sed delimiter since paths contain /.
-sed -e "s|{{REPO_ROOT}}|$REPO_ROOT|g" \
+sed -e "s|{{SCRIPT_PATH}}|$SCRIPT_PATH|g" \
+    -e "s|{{REPO_ROOT}}|$REPO_ROOT|g" \
     -e "s|{{DATA_ROOT}}|$DATA_ROOT|g" \
     -e "s|{{VENV_PYTHON}}|$VENV_PYTHON|g" \
     -e "s|{{VISION_DEVICE}}|$VISION_DEVICE|g" \
     "$TEMPLATE" > "$DEST"
 
-chmod +x "$REPO_ROOT/scripts/vision_worker_host.py"
 launchctl load "$DEST"
 
 cat <<EOF

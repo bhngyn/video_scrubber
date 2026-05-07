@@ -14,7 +14,7 @@ This API moves all DB writes back inside the container. The host worker
 talks HTTP to the backend; the backend is the sole writer per process
 boundary, so SQLite's WAL keeps its invariants.
 
-Trust boundary: nginx binds ``127.0.0.1:666`` so only local processes can
+Trust boundary: nginx binds ``127.0.0.1:7777`` so only local processes can
 reach this API. No auth — same posture as ``/api/_diag/*``.
 """
 from __future__ import annotations
@@ -56,10 +56,15 @@ log = get_logger("backend.host_proxy")
 # priority, then job id). The two queries MUST stay in lockstep or batch
 # fairness breaks when the host worker is running. The container's analysis
 # pool keeps using its own copy in runner.py.
+# Mirror of worker/app/runner.py::MAX_JOB_ATTEMPTS — keep in lockstep so the
+# in-container worker and the host worker enforce the same retry ceiling.
+MAX_JOB_ATTEMPTS = 5
+
 _CLAIM_PROXY_SQL = text(
     """
     UPDATE processing_jobs
        SET status = 'processing',
+           attempts = attempts + 1,
            worker_id = :worker_id,
            claimed_at = :now,
            started_at = :now
@@ -67,7 +72,9 @@ _CLAIM_PROXY_SQL = text(
         SELECT pj.id
           FROM processing_jobs pj
           JOIN videos v ON v.id = pj.video_id
-         WHERE pj.status = 'pending' AND pj.kind = 'proxy'
+         WHERE pj.status = 'pending'
+           AND pj.kind = 'proxy'
+           AND pj.attempts < :max_attempts
          ORDER BY v.created_at ASC, pj.id ASC
          LIMIT 1
      )
@@ -180,7 +187,12 @@ async def claim(
 ) -> ClaimResponse | Response:
     await _touch_heartbeat(session, body.worker_id)
     res = await session.execute(
-        _CLAIM_PROXY_SQL, {"worker_id": body.worker_id, "now": _utcnow()}
+        _CLAIM_PROXY_SQL,
+        {
+            "worker_id": body.worker_id,
+            "now": _utcnow(),
+            "max_attempts": MAX_JOB_ATTEMPTS,
+        },
     )
     row = res.first()
     if row is None:
@@ -251,6 +263,27 @@ async def mark_ready(
     job.progress = 100
     job.error = None
     job.finished_at = _utcnow()
+    # Mirror worker/app/runner.py::_maybe_enqueue_vision. The in-container
+    # worker triggers vision via _on_job_completed when its proxy handler
+    # finishes; the host proxy worker bypasses that path entirely, so without
+    # this insert the vision stage never fires for any video proxied on the
+    # host (PROXY_MAX_CONCURRENCY=0 mode). backfill_vision_jobs only runs at
+    # worker boot, which doesn't help videos proxied after startup.
+    video_id = job.video_id
+    await session.execute(
+        text(
+            """
+            INSERT INTO processing_jobs
+                (video_id, kind, status, progress, attempts, created_at)
+            SELECT :v, 'vision', 'pending', 0, 0, :now
+             WHERE NOT EXISTS (
+                SELECT 1 FROM processing_jobs
+                 WHERE video_id = :v AND kind = 'vision'
+             )
+            """
+        ),
+        {"v": video_id, "now": _utcnow()},
+    )
     await session.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 

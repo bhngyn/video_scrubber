@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from video_explorer_common.db.models import Incident, Video
 from video_explorer_common.db.session import async_session
 from video_explorer_common.log import get_logger
-from video_explorer_common.storage import incident_dir
+from video_explorer_common.storage import incident_dir, originals_dir
 
 from app.schemas.incident import (
     IncidentCreate,
@@ -113,14 +113,21 @@ async def delete_incident(
     await session.delete(incident)
     await session.commit()
 
-    # Clean up the on-disk layout: originals + derived. CLAUDE.md says
-    # originals are evidence — but a deleted incident is an explicit user
-    # action removing them. We only nuke under the well-defined incident dir.
-    target = incident_dir(incident_id)
-    if target.exists():
+    # Clean up the on-disk layout: originals (separate top-level tree) +
+    # derived (under the incident dir). CLAUDE.md says originals are evidence
+    # — but a deleted incident is an explicit user action removing them. We
+    # only nuke the well-defined per-incident subtrees, never the parents.
+    derived_target = incident_dir(incident_id)
+    if derived_target.exists():
         try:
-            shutil.rmtree(target)
+            shutil.rmtree(derived_target)
         except OSError as exc:
             log.warning("incident_dir_cleanup_failed", incident_id=incident_id, error=str(exc))
+    originals_target = originals_dir(incident_id)
+    if originals_target.exists():
+        try:
+            shutil.rmtree(originals_target)
+        except OSError as exc:
+            log.warning("originals_dir_cleanup_failed", incident_id=incident_id, error=str(exc))
 
     log.info("incident_deleted", incident_id=incident_id)

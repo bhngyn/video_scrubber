@@ -20,4 +20,10 @@ RUN pip install --no-cache-dir -r /app/worker/requirements.txt
 
 COPY worker /app/worker
 
+# Match backend image's appuser:appuser (UID 1000) so the same chown advice
+# applies to data/ on Linux native. CLAUDE.md production audit.
+RUN useradd --uid 1000 --user-group --no-create-home --shell /sbin/nologin appuser \
+    && chown -R appuser:appuser /app
+USER appuser:appuser
+
 WORKDIR /app/worker

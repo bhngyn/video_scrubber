@@ -1,7 +1,9 @@
 """Video Explorer backend — FastAPI app entry."""
 from __future__ import annotations
 
+import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 
@@ -33,6 +35,30 @@ from app.api.workers_status import router as workers_status_router
 from app.middleware.request_id import RequestIdMiddleware
 
 
+def _prune_job_logs(job_log_dir: Path, *, max_age_days: int) -> None:
+    """Delete per-job ffmpeg logs older than ``max_age_days``.
+
+    The main app log uses RotatingFileHandler so it's bounded; per-job logs
+    accumulate forever otherwise. Run on every backend startup — it's cheap
+    (a single scandir) and self-correcting.
+    """
+    if not job_log_dir.exists():
+        return
+    cutoff = time.time() - max_age_days * 86400
+    deleted = 0
+    for entry in job_log_dir.iterdir():
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                entry.unlink()
+                deleted += 1
+        except OSError:
+            continue
+    if deleted:
+        get_logger("backend.startup").info(
+            "job_logs_pruned", deleted=deleted, max_age_days=max_age_days
+        )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     settings = get_settings()
@@ -48,6 +74,20 @@ async def lifespan(app: FastAPI):
     settings.log_dir.mkdir(parents=True, exist_ok=True)
     settings.job_log_dir.mkdir(parents=True, exist_ok=True)
     settings.incidents_dir.mkdir(parents=True, exist_ok=True)
+    settings.originals_root.mkdir(parents=True, exist_ok=True)
+
+    # HOST_DATA_ROOT is required for Premiere XML export to produce paths the
+    # investigator's host machine can resolve. Surface a loud warning if unset
+    # — the exporter falls back to container paths but Premiere can't find them.
+    if settings.host_data_root is None:
+        log.warning(
+            "host_data_root_unset",
+            message="HOST_DATA_ROOT is unset; Premiere XML exports will produce container paths that the host cannot resolve",
+        )
+
+    # Per-job ffmpeg log retention sweep — the rotating handler bounds the
+    # main app log, but per-job logs accumulate forever otherwise.
+    _prune_job_logs(settings.job_log_dir, max_age_days=14)
 
     # Eagerly initialise engine + pragmas on the first connection.
     get_engine()

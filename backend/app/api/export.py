@@ -45,6 +45,25 @@ router = APIRouter(tags=["export"])
 log = get_logger("backend.export")
 
 
+def _require_host_data_root() -> None:
+    """Refuse to produce a Premiere XML if HOST_DATA_ROOT is unset.
+
+    Without it, ``<pathurl>`` reflects the container's ``/data/...`` path
+    which the investigator's host machine can't resolve — Premiere opens
+    the file with every clip "media offline". A 409 with an actionable
+    message is far less expensive than producing a broken artifact.
+    """
+    if get_settings().host_data_root is None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                "HOST_DATA_ROOT is unset. Set it in .env to the absolute host "
+                "path of the data/ directory (e.g. /Users/you/projects/sasha/data) "
+                "and restart the backend before exporting."
+            ),
+        )
+
+
 async def _build_payload(session: AsyncSession, incident_id: str) -> bytes:
     incident = await session.get(Incident, incident_id)
     if incident is None:
@@ -338,6 +357,7 @@ def build_assembly_sequence(
 async def export_incident_xml(
     incident_id: str, session: AsyncSession = Depends(async_session)
 ) -> Response:
+    _require_host_data_root()
     body = await _build_payload(session, incident_id)
     incident = await session.get(Incident, incident_id)
     case = incident.case_number if incident else incident_id
@@ -357,6 +377,7 @@ async def export_incident_xml(
 async def export_assembly_xml(
     assembly_id: str, session: AsyncSession = Depends(async_session)
 ) -> Response:
+    _require_host_data_root()
     body, filename = await _build_assembly_payload(session, assembly_id)
     log.info("export_assembly_xml", assembly_id=assembly_id, bytes=len(body))
     return Response(

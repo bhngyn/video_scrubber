@@ -8,7 +8,7 @@
     <key>ProgramArguments</key>
     <array>
         <string>{{VENV_PYTHON}}</string>
-        <string>{{REPO_ROOT}}/scripts/vision_worker_host.py</string>
+        <string>{{SCRIPT_PATH}}</string>
     </array>
 
     <key>WorkingDirectory</key>
