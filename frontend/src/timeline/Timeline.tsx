@@ -747,6 +747,7 @@ export function Timeline(props: TimelineProps) {
           // lanes / markers / playhead would be a much bigger project.
           role="application"
           aria-label="Video timeline. Scrub the playhead by clicking; zoom with the scroll wheel. Use J/K/L for transport, comma and period to step frames, M/I/O for markers."
+        >
           <div
             ref={labelLayerRef}
             className="absolute inset-x-0 top-0 pointer-events-none"
