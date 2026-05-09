@@ -29,6 +29,10 @@ docker compose up --build
 Visit <http://localhost:7777>. The compose stack binds `127.0.0.1` only — no
 auth ships with the tool, and it is not safe to expose beyond localhost.
 
+Accepted source formats: `.mp4`, `.mov`, `.m4v`, `.mkv`, `.webm`, `.avi`,
+`.mts`. The upload endpoint ffprobes incoming files before copying them
+into `data/originals/` and rejects with detail if probing fails.
+
 To render the investigator-facing PDF guide for colleagues:
 
 ```bash
@@ -51,6 +55,12 @@ where you left off.
   embeddings (replaced the earlier perceptual-hash path because pHash is
   not viewpoint-invariant — same scene from two angles was being missed).
   One-click promote a moment to a Sync group with computed offsets.
+- **Repeated segments**: within-clip and cross-clip duplicate runs from
+  the same camera (a body-cam revisiting the same scene, or two clips of
+  the same recording). Powered by the existing pHash index via
+  `GET /api/incidents/{id}/repeated-segments?threshold=<0-64>&min_segment_seconds=<0-600>`
+  (default Hamming threshold 8, min segment 10 s). Distinct from Moments,
+  which surfaces the *same instant* across *different* cameras.
 - **Markers** tab is a flat sortable table of every marker in the incident.
 - **Types** tab clusters detections (DINOv2, default cosine 0.50) into
   visual categories — "all police uniforms", "all blue sedans" — using
@@ -88,6 +98,11 @@ where you left off.
 
 ### Compose — assembly editor
 
+- The Compose tab is **always enabled**. With no assembly selected, it
+  lands on a **ComposeIndex** page that leads with "composing is
+  optional — you can skip straight to Deliver" and offers three quick
+  starts: draft from every segment marker in the incident, draft from
+  the top matching scene (highest witness count), or empty assembly.
 - Three-pane editor (source clips palette | multi-track timeline |
   selected-clip details).
 - Drag clips between tracks, trim ends, reorder. Same-track overlap is
@@ -168,7 +183,12 @@ Four containers, orchestrated by `docker compose`:
   *analysis* pool (hash / probe / waveform / thumbs / motion / pHash /
   vision; default `min(CPU_COUNT // 2, 3)`) and a dedicated *proxy* pool
   (default 1). The split keeps the proxy job, which gates playback, off
-  the analysis queue.
+  the analysis queue. An **inactivity watchdog** kills any ffmpeg
+  subprocess whose stderr has been silent for `PROXY_STALL_TIMEOUT_S`
+  (default 300 s) and marks the job `failed` cleanly, so a hung encode
+  on a malformed source can't park a slot indefinitely. The worker also
+  cancels its in-flight job on SIGTERM, so `docker compose down` doesn't
+  leave half-encoded proxies behind.
 - **frontend**: Vite-built, served by nginx.
 
 SQLite (WAL mode) lives in `./data/incidents.db`; the backend and worker
@@ -231,8 +251,10 @@ present.
 
 ## Diagnostic API
 
-Gated by `ENABLE_DIAGNOSTICS=1` (default on). Live under `/api/_diag/*`.
-Useful when working at one remove from the running stack.
+Gated by `ENABLE_DIAGNOSTICS=1`. **Off** in the production defaults
+(the bundled distribution's `.env`); the repo's `.env.example` enables
+it for local development. Live under `/api/_diag/*`. Useful when working
+at one remove from the running stack.
 
 ```bash
 make diag-health         # full health snapshot: DB pragmas, paths, ffmpeg, counts
@@ -279,7 +301,16 @@ also delete `data/incidents.db-wal` and `-shm` if they exist, then
 - **A job is stuck in `failed`** — `curl http://localhost:7777/api/_diag/jobs/<id>`
   for the log tail; fix the underlying cause (missing source file, ffmpeg
   error), then `curl -X POST http://localhost:7777/api/_diag/jobs/<id>/requeue`.
-  Requires `ENABLE_DIAGNOSTICS=1`.
+  Requires `ENABLE_DIAGNOSTICS=1`. Hung jobs no longer wedge the queue
+  permanently — the inactivity watchdog fails them after
+  `PROXY_STALL_TIMEOUT_S` (default 5 min) of silent stderr.
+- **Upload rejected with "could not probe source"** — the file isn't a
+  video the worker can decode. The pre-flight ffprobe sniff catches this
+  before anything is copied into `data/originals/`, so nothing is left
+  on disk to clean up.
+- **Upload rejected with HTTP 413** — not enough free space for the
+  declared `Content-Length` plus margin. The free-space precheck refuses
+  uploads that wouldn't fit rather than half-writing them.
 - **WorkersBanner says vision/proxy worker is missing** — the host
   worker isn't running. Either follow the [optional acceleration](#optional-acceleration-on-macos)
   setup or set `PROXY_MAX_CONCURRENCY` back to a positive value to use
