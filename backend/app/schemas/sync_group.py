@@ -5,13 +5,24 @@ from datetime import datetime
 from pydantic import BaseModel, ConfigDict, Field
 
 
+# Defensive bound on per-member sync offsets. INT32 fits ~828 days at 30fps,
+# which dwarfs any realistic incident, while blocking pathological inputs
+# (Python int has no native cap, but downstream consumers — Premiere XML
+# integer fields, JS Number for the timeline math — don't tolerate
+# arbitrarily large values). Symmetric so negative offsets (lane starts
+# earlier than the group's t=0) stay valid.
+_OFFSET_FRAMES_LIMIT = 2_147_483_647
+
+
 class SyncMemberCreate(BaseModel):
     video_id: str
-    offset_frames: int = 0
+    offset_frames: int = Field(0, ge=-_OFFSET_FRAMES_LIMIT, le=_OFFSET_FRAMES_LIMIT)
 
 
 class SyncMemberUpdate(BaseModel):
-    offset_frames: int | None = None
+    offset_frames: int | None = Field(
+        None, ge=-_OFFSET_FRAMES_LIMIT, le=_OFFSET_FRAMES_LIMIT
+    )
 
 
 class SyncMemberRead(BaseModel):

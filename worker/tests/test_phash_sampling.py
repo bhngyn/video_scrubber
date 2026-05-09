@@ -86,3 +86,39 @@ def test_output_is_sorted_and_unique():
     out = select_sample_seconds(motion, 30.0)
     assert out == sorted(out)
     assert len(out) == len(set(out))
+
+
+def test_sub_second_clip_samples_only_second_zero():
+    """Half-second clip — int(0.5)=0 means last second is 0; expect [0]."""
+    assert select_sample_seconds(None, 0.5) == [0]
+
+
+def test_one_second_clip_samples_only_second_zero():
+    """Exactly 1.0s — last = max(0, 1-1) = 0. No second 1 to sample."""
+    assert select_sample_seconds(None, 1.0) == [0]
+
+
+def test_two_second_clip_samples_head_and_tail():
+    """At 2.0s the last full second is index 1, so head + tail are 0 and 1."""
+    assert select_sample_seconds(None, 2.0) == [0, 1]
+
+
+def test_short_clip_with_motion_keeps_scene_samples():
+    """Even a 5s clip should record motion-driven samples alongside head/tail."""
+    motion = [0.0] * 5
+    motion[2] = 0.9
+    out = select_sample_seconds(motion, 5.0)
+    assert out == [0, 2, 4]
+
+
+def test_clip_at_floor_interval_skips_extra_floor():
+    """Gap exactly equal to the floor interval should NOT inject an extra
+    sample — the existing tail already sits at the boundary."""
+    out = select_sample_seconds(None, 11.0)  # head=0, tail=10, gap=10 == floor
+    assert out == [0, 10]
+
+
+def test_negative_duration_emits_nothing():
+    """Defensive: a corrupt duration value shouldn't produce samples."""
+    assert select_sample_seconds(None, -1.0) == []
+    assert select_sample_seconds([0.5], -42.0) == []

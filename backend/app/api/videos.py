@@ -297,8 +297,11 @@ async def delete_video(
     await session.delete(video)
     await session.commit()
 
-    # Clean up the original file (it lives only under originals/ inside the
-    # incident dir so we know it's safe). And nuke the derived dir.
+    # CLAUDE.md rule 1 says originals are evidence and are never modified —
+    # but deleting a video is an explicit user action removing it, mirroring
+    # the carve-out already documented for delete_incident below. The path
+    # was sanitized at ingest (sanitize_original_filename + per-incident
+    # dir), so original_path lives only under originals/<incident>/.
     if original_path.exists():
         try:
             original_path.unlink()
